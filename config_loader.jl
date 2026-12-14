@@ -136,6 +136,17 @@ function load_config(; path::AbstractString = get(ENV, "SPAIN_CONFIG",
                                                    joinpath(CONFIG_REPO_ROOT, "config", "run.toml")),
                        scenario = nothing, overlays = nothing)
     path = isabspath(path) ? path : joinpath(CONFIG_REPO_ROOT, path)
+    if !isfile(path)
+        from_env = haskey(ENV, "SPAIN_CONFIG")
+        error("config: run file not found: $path" * (from_env ?
+              "\n  It comes from the environment variable SPAIN_CONFIG=$(ENV["SPAIN_CONFIG"])." *
+              "\n  Clear it (PowerShell: Remove-Item Env:SPAIN_CONFIG; bash: unset SPAIN_CONFIG)" *
+              " to use config/run.toml." : ""))
+    end
+    from_env = haskey(ENV, "SPAIN_CONFIG") &&
+               normpath(path) == normpath(isabspath(ENV["SPAIN_CONFIG"]) ? ENV["SPAIN_CONFIG"] :
+                                          joinpath(CONFIG_REPO_ROOT, ENV["SPAIN_CONFIG"]))
+    from_env && println("Config file    : $path  (from SPAIN_CONFIG)")
     raw  = TOML.parsefile(path)
     if !haskey(raw, "run")                       # legacy full config: as-is
         raw["_meta"] = Dict{String,Any}("layers" => [_rel(path)], "legacy" => true,
