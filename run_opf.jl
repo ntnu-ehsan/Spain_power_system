@@ -44,12 +44,13 @@ include("foreign_zones.jl")
 include("ntc_capacity.jl")
 
 # ── 1. Config ────────────────────────────────────────────────
-# SPAIN_CONFIG lets a run point at an alternative config file (A/B experiments)
-# without editing the tracked config.toml; unset ⇒ the tracked one.
-const CONFIG_PATH = get(ENV, "SPAIN_CONFIG", joinpath(@__DIR__, "config.toml"))
-cfg = TOML.parsefile(CONFIG_PATH)
-CONFIG_PATH == joinpath(@__DIR__, "config.toml") ||
-    @printf "Config         : %s\n" CONFIG_PATH
+# config/run.toml + sddp.toml + market.toml + scenarios/<name>.toml + overlays,
+# merged by config_loader.jl into the legacy section layout.  SPAIN_CONFIG
+# selects another run file (or a complete old-style config), SPAIN_SCENARIO and
+# SPAIN_OVERLAY override [run].scenario / [run].overlays.
+include("config_loader.jl")
+cfg = load_config()
+print_config_summary(cfg)
 
 const BELLMAN_BGN_DATE = Date(cfg["bellman"]["bgn_date"])
 const BELLMAN_SSV_STEP = cfg["bellman"]["ssv_step"]
@@ -116,11 +117,11 @@ const DIAGNOSTIC_INTER_NUTS_MULTIPLIER = Float64(
 const DIAGNOSTIC_INTERNATIONAL_MULTIPLIER = Float64(
     get(REDISPATCH_CFG, "diagnostic_international_multiplier", 1.0))
 DIAGNOSTIC_INTRA_NUTS_MULTIPLIER >= 1.0 ||
-    error("config.toml: [redispatch].diagnostic_intra_nuts_multiplier must be >= 1.0")
+    error("config: [market.redispatch].diagnostic_intra_nuts_multiplier must be >= 1.0")
 DIAGNOSTIC_INTER_NUTS_MULTIPLIER >= 1.0 ||
-    error("config.toml: [redispatch].diagnostic_inter_nuts_multiplier must be >= 1.0")
+    error("config: [market.redispatch].diagnostic_inter_nuts_multiplier must be >= 1.0")
 DIAGNOSTIC_INTERNATIONAL_MULTIPLIER >= 1.0 ||
-    error("config.toml: [redispatch].diagnostic_international_multiplier must be >= 1.0")
+    error("config: [market.redispatch].diagnostic_international_multiplier must be >= 1.0")
 const REINFORCEMENT_SCOPE = reinforcement_branch_scope(extra_lines = EXTRA_LINES)
 # [redispatch].extra_line_scale_file: a manual, scenario-independent line
 # reinforcement list — CSV columns line_id,factor, where `factor` is the
@@ -213,7 +214,7 @@ const HYDRO_BUDGET_ENABLED = get(cfg["bellman"], "hydro_budget", true)
 const HYDRO_BUDGET_BASIS = Symbol(lowercase(String(
     get(cfg["bellman"], "hydro_budget_basis", "week"))))
 HYDRO_BUDGET_BASIS ∈ (:week, :day) ||
-    error("config.toml: [bellman].hydro_budget_basis must be \"week\" or \"day\"")
+    error("config: [market.bellman].hydro_budget_basis must be \"week\" or \"day\"")
 
 const VOLTAGE_BAND       = Float64(get(get(cfg, "network", Dict()), "voltage_band", 0.05))
 const GEN_BUS_VCTRL = get(get(cfg, "network", Dict()), "gen_bus_voltage_control", false)
@@ -258,7 +259,7 @@ const XB_EXPORT_AT_BORDER =
 const XB_SOURCE = lowercase(String(get(get(cfg, "crossborder", Dict()),
                                        "source", "observed")))
 XB_SOURCE in ("observed", "sddp") ||
-    error("config.toml: [crossborder].source must be \"observed\" or \"sddp\"")
+    error("config: [market.crossborder].source must be \"observed\" or \"sddp\"")
 @printf "Cross-border   : %s\n" (CROSSBORDER ?
     @sprintf("ON  source=%s  exports=%s", XB_SOURCE,
              XB_EXPORT_AT_BORDER ? "relocated to border buses" : "left inside the ES load") : "OFF")
@@ -407,7 +408,7 @@ const RD_FROM_SAVED        = uppercase(strip(get(get(cfg, "redispatch", Dict()),
 const RD_FROM_SAVED_ACTIVE = RD_FROM_SAVED != ""
 const RUN_MARKET           = !RD_FROM_SAVED_ACTIVE
 RD_FROM_SAVED ∈ ("", "DA", "ID2", "ID3", "CID", "BAL") ||
-    error("config.toml: [redispatch].from_saved must be \"\" or one of DA/ID2/ID3/CID/BAL")
+    error("config: [market.redispatch].from_saved must be \"\" or one of DA/ID2/ID3/CID/BAL")
 
 # [redispatch].only: restrict the load flow to a single delivery hour (or day).
 # "" = every hour of every TARGET_DAY.  "2024-07-08 14" = that date+hour only.
@@ -424,30 +425,30 @@ end
 
 # Market-stage dependency checks apply only when the market chain actually runs.
 if RUN_MARKET
-    ID2_ENABLED && !DA_ENABLED  && error("config.toml: [id2].enabled requires [da].enabled")
-    ID3_ENABLED && !ID2_ENABLED && error("config.toml: [id3].enabled requires [id2].enabled")
-    CID_ENABLED && !DA_ENABLED  && error("config.toml: [cid].enabled requires [da].enabled")
-    BAL_ENABLED && !DA_ENABLED  && error("config.toml: [balancing].enabled requires [da].enabled")
-    RD_ENABLED  && !DA_ENABLED  && error("config.toml: [redispatch].enabled requires [da].enabled")
+    ID2_ENABLED && !DA_ENABLED  && error("config: [market.id2].enabled requires [da].enabled")
+    ID3_ENABLED && !ID2_ENABLED && error("config: [market.id3].enabled requires [id2].enabled")
+    CID_ENABLED && !DA_ENABLED  && error("config: [market.cid].enabled requires [da].enabled")
+    BAL_ENABLED && !DA_ENABLED  && error("config: [market.balancing].enabled requires [da].enabled")
+    RD_ENABLED  && !DA_ENABLED  && error("config: [market.redispatch].enabled requires [da].enabled")
 end
 RD_FROM_SAVED_ACTIVE && !RD_ENABLED &&
-    error("config.toml: [redispatch].from_saved is set but [redispatch].enabled = false")
+    error("config: [market.redispatch].from_saved is set but [redispatch].enabled = false")
 RD_ONLY_HOUR !== nothing && RD_WATER_VALUE == "piecewise" &&
-    error("config.toml: [redispatch].only with a single hour needs water_value=\"constant\" (piecewise couples all 24 h)")
+    error("config: [market.redispatch].only with a single hour needs water_value=\"constant\" (piecewise couples all 24 h)")
 RD_WATER_VALUE ∈ ("constant", "piecewise") ||
-    error("config.toml: [redispatch].water_value must be \"constant\" or \"piecewise\"")
+    error("config: [market.redispatch].water_value must be \"constant\" or \"piecewise\"")
 RD_OBJECTIVE ∈ ("quadratic", "cost_weighted") ||
-    error("config.toml: [redispatch].objective must be \"quadratic\" or \"cost_weighted\"")
+    error("config: [market.redispatch].objective must be \"quadratic\" or \"cost_weighted\"")
 RD_XB_SPLIT ∈ ("fixed", "country_total") ||
-    error("config.toml: [redispatch].crossborder_split must be \"fixed\" or \"country_total\"")
+    error("config: [market.redispatch].crossborder_split must be \"fixed\" or \"country_total\"")
 RD_PF_MODEL ∈ ("AC", "DC") ||
-    error("config.toml: [redispatch].power_flow must be \"AC\" or \"DC\"")
+    error("config: [market.redispatch].power_flow must be \"AC\" or \"DC\"")
 DIAGNOSTIC_OUTPUT && !RUN_MARKET &&
-    error("config.toml: diagnostic_output requires from_saved=\"\" so schedules can be released gate by gate")
+    error("config: diagnostic_output requires from_saved=\"\" so schedules can be released gate by gate")
 DIAGNOSTIC_OUTPUT && !RD_ENABLED &&
-    error("config.toml: diagnostic_output requires [redispatch].enabled=true")
+    error("config: diagnostic_output requires [redispatch].enabled=true")
 DIAGNOSTIC_OUTPUT && RD_WATER_VALUE != "constant" &&
-    error("config.toml: diagnostic_output currently requires water_value=\"constant\"")
+    error("config: diagnostic_output currently requires water_value=\"constant\"")
 
 rd_anchor_label() = RD_FROM_SAVED_ACTIVE ? "$(RD_FROM_SAVED) (saved)" :
                     BAL_ENABLED  ? "BAL"  :
@@ -483,10 +484,10 @@ TARGET_DAYS = ["2024-07-08", "2024-12-02"]
 # stage/cut/volume lookups below work unchanged.
 const WEEKS_ACTIVE = get(get(cfg, "weeks", Dict()), "enabled", false)
 RD_XB_SPLIT == "country_total" && !WEEKS_ACTIVE &&
-    error("config.toml: redispatch crossborder_split=\"country_total\" currently requires [weeks].enabled=true")
+    error("config: redispatch crossborder_split=\"country_total\" currently requires [weeks].enabled=true")
 const WEEK_KEY     = WEEKS_ACTIVE ? load_or_sample_weeks(cfg) : nothing
 if WEEKS_ACTIVE
-    SCEN_ACTIVE || error("config.toml: [weeks] needs an EMPIRE scenario " *
+    SCEN_ACTIVE || error("config: [market.weeks] needs an EMPIRE scenario " *
                          "([scenario].label != \"2024\") for the ScenarioData weather")
     TARGET_DAYS = week_study_days(WEEK_KEY)
     println("Week sample    : $(nrow(WEEK_KEY)) weeks " *
@@ -506,7 +507,7 @@ end
 if RD_ONLY_DATE !== nothing
     TARGET_DAYS = filter(==(RD_ONLY_DATE), TARGET_DAYS)
     isempty(TARGET_DAYS) &&
-        error("config.toml: [redispatch].only date \"$RD_ONLY_DATE\" is not one of the TARGET_DAYS")
+        error("config: [market.redispatch].only date \"$RD_ONLY_DATE\" is not one of the TARGET_DAYS")
 end
 ES_OLD_DIR  = joinpath(@__DIR__, "Data", "ES_old")
 ES_NEW_DIR  = joinpath(@__DIR__, "Data", "ES")
@@ -609,6 +610,7 @@ RESULTS = get(ENV, "SPAIN_RESULTS",
               SCEN_ACTIVE ? joinpath(@__DIR__, "results", SCEN_LABEL) :
                             joinpath(@__DIR__, "results"))
 mkpath(RESULTS)
+println("Effective config → ", write_effective_config(cfg, joinpath(RESULTS, "effective_config.toml")))
 
 # Per-solve Ipopt logs, written here so infeasible hours can be diagnosed.
 # Each file records the full iteration history and Ipopt's final verdict
@@ -988,7 +990,7 @@ NTC_CFG = get(get(cfg, "weeks", Dict()), "ntc", Dict())
 NTC_HOURLY_ENABLED = WEEKS_ACTIVE && get(NTC_CFG, "enabled", true)
 NTC_ONLY = WEEKS_ACTIVE && get(NTC_CFG, "only", false)
 NTC_ONLY && !NTC_HOURLY_ENABLED &&
-    error("config.toml: [weeks.ntc].only=true requires [weeks.ntc].enabled=true")
+    error("config: [market.weeks.ntc].only=true requires [weeks.ntc].enabled=true")
 NTC_HOURLY = Dict{Tuple{String,Int},Any}()
 if NTC_HOURLY_ENABLED && RUN_MARKET
     # 1.0 = no margin on top of the N-1 derating: line_rating_factor is the only
@@ -1720,7 +1722,7 @@ hourly_rd = RD_FROM_SAVED_ACTIVE ?
 # water_value only; the day is already restricted via TARGET_DAYS).
 RD_ONLY_HOUR !== nothing && (hourly_rd = filter(r -> r.hour == RD_ONLY_HOUR, hourly_rd))
 RD_ONLY_HOUR !== nothing && isempty(hourly_rd) &&
-    error("config.toml: [redispatch].only hour $RD_ONLY_HOUR is out of range 0–23")
+    error("config: [market.redispatch].only hour $RD_ONLY_HOUR is out of range 0–23")
 n_total  = nrow(hourly_rd)
 n_solved = 0
 
@@ -1802,7 +1804,7 @@ if RD_WATER_VALUE == "constant"
 elseif RD_WATER_VALUE == "piecewise"
 
     RD_OBJECTIVE == "cost_weighted" &&
-        error("config.toml: [redispatch] objective=\"cost_weighted\" is only wired into the \"constant\" water_value path; use \"quadratic\" with \"piecewise\".")
+        error("config: [market.redispatch] objective=\"cost_weighted\" is only wired into the \"constant\" water_value path; use \"quadratic\" with \"piecewise\".")
 
     for date_str in TARGET_DAYS
         bv     = day_bellman[date_str]

@@ -1,0 +1,12 @@
+# ============================================================
+# Scenario "NECPEssentials" — EMPIRE NECPEssentials 2035
+# ============================================================
+include = ["2035_common.toml"]
+
+[scenario]
+# EMPIRE run folder (Input/Tab + Output).
+empire_dir = "Data/2035/NECPEssentials"
+
+[market.redispatch]
+# Line-specific reinforcement derived from the intra 3.0 / inter 5.0 sweep.
+extra_line_scale_file = "results/NECPEssentials_sens_hourlyntc0p7_intra3p0_inter5p0_da_rd/reinforcement_combined.csv"

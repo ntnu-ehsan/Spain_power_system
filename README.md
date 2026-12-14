@@ -2,8 +2,38 @@
 
 Multi-hour AC OPF of the Spanish peninsular transmission grid, driven by an
 in-house market chain (day-ahead → intraday gates → continuous intraday →
-balancing → network redispatch). Configuration lives in `config.toml`; the
-network is assembled in `data_preparation.jl` and solved in `run_opf.jl`.
+balancing → network redispatch). The network is assembled in
+`data_preparation.jl` and solved in `run_opf.jl`; the mid-term hydro model that
+supplies the water values is `midterm_sddp4.jl`.
+
+## Configuration
+
+Settings live in `config/` and are merged by `config_loader.jl`:
+
+| File | Holds |
+| ---- | ----- |
+| `config/run.toml` | what runs (`[run].phases`, `[run].scenario`, `[run].overlays`), the EMPIRE `[scenario]` settings, and every value the SDDP and the market chain must share (`[shared]`: start date, N-1 `line_rating_factor`, SDDP output files, availability, gas cost, CHP) |
+| `config/sddp.toml` | `[sddp]` — mid-term SDDP only (iterations, solver, reservoirs, inflow source, ...) |
+| `config/market.toml` | `[market.*]` — market chain and redispatch only |
+| `config/scenarios/<name>.toml` | what a scenario changes (`2024`, `Trinity`, `NECPEssentials`, ...); 2035 scenarios include `2035_common.toml` |
+| `config/overlays/*.toml`, `config/local/*.toml` | optional extra layers, e.g. `highs.toml` (SDDP with HiGHS); `local/` is not tracked |
+
+Merge order: `run.toml → sddp.toml → market.toml → scenario → overlays`, later
+files replacing only the keys they set. A shared value can only be set under
+`[shared]`; setting it in `sddp.toml`/`market.toml` stops the run with an error.
+Every comment in these files lists the values a setting accepts.
+
+```bash
+julia --project=. run.jl              # the phases in [run].phases
+julia --project=. midterm_sddp4.jl    # SDDP only
+julia --project=. run_opf.jl          # market chain only
+SPAIN_SCENARIO=Trinity SPAIN_OVERLAY=config/overlays/highs.toml julia --project=. midterm_sddp4.jl
+```
+
+Each run prints the key settings with the file that set them and writes the
+merged configuration to `results/midterm4_effective_config_<label>.toml`
+(SDDP) or `results/<label>/effective_config.toml` (market chain).
+`SPAIN_CONFIG=<file>` still accepts a complete old-style `config.toml`.
 
 ## Market chain stages
 
@@ -14,14 +44,14 @@ economic dispatch (one system-wide power balance per hour, no network limits)
 with reservoir hydro coupled across the 24 hours through the Bellman cost-to-go;
 the redispatch is the only stage with a full AC network.
 
-| # | Stage | Forecast column | Formulation | `config.toml` |
+| # | Stage | Forecast column | Formulation | `config/market.toml` |
 | - | ----- | --------------- | ----------- | ------------- |
-| 1 | **Day-ahead (DA)** | `DA` (= ES_old `-12` baseline) | clears all 24 h from scratch | `[da]` |
-| 2 | **Intraday ID2** | `ID2` | re-clears all 24 h, anchored to DA | `[id2]` |
-| 3 | **Intraday ID3** | `ID3` | re-clears the last 12 h (12–23), anchored to ID2 | `[id3]` |
-| 4 | **Continuous intraday (CID)** | `CID` | rolling gates 1 h before delivery, anchored to ID3/ID2 | `[cid]` |
-| 5 | **Balancing (BAL)** | `BE` | re-clears all 24 h, anchored to CID | `[balancing]` |
-| 6 | **Redispatch (RD)** | — | AC or DC OPF (`[redispatch].power_flow`), anchored to BAL | `[redispatch]` |
+| 1 | **Day-ahead (DA)** | `DA` (= ES_old `-12` baseline) | clears all 24 h from scratch | `[market.da]` |
+| 2 | **Intraday ID2** | `ID2` | re-clears all 24 h, anchored to DA | `[market.id2]` |
+| 3 | **Intraday ID3** | `ID3` | re-clears the last 12 h (12–23), anchored to ID2 | `[market.id3]` |
+| 4 | **Continuous intraday (CID)** | `CID` | rolling gates 1 h before delivery, anchored to ID3/ID2 | `[market.cid]` |
+| 5 | **Balancing (BAL)** | `BE` | re-clears all 24 h, anchored to CID | `[market.balancing]` |
+| 6 | **Redispatch (RD)** | — | AC or DC OPF (`[redispatch].power_flow`), anchored to BAL | `[market.redispatch]` |
 
 The forecast columns live in the new `Data/ES/<resource>/` files; actual MW at
 each stage is `ES_old "-12" baseline × stage scale-factor` (sampled-week
@@ -38,8 +68,8 @@ imports and an optimised corrective-redispatch GSK for exports/transit,
 finds four asymmetric directional limits, and tests every joint ES–FR/ES–PT
 corner to prevent an individually valid pair of limits from admitting an
 undeliverable FR→ES→PT transit. Branches and borders carry one N-1 derating,
-`[network].line_rating_factor` (0.7 for 2035, also applied to the SDDP NTCs);
-`[weeks.ntc].reliability_margin` (1.0 for 2035, i.e. none) is
+`[shared].line_rating_factor` (0.7 for 2035, also applied to the SDDP NTCs);
+`[market.weeks.ntc].reliability_margin` (1.0 for 2035, i.e. none) is
 then applied. The DA still receives only four scalar NTC bounds—no Spanish
 branch or PTDF constraint enters market clearing.
 
@@ -218,10 +248,10 @@ recomputed — so the disaggregation is fixed and reproducible. **Delete
 fleet totals in `data_preparation.jl`).
 
 ### Configuration
-Controlled in `config.toml`:
+Controlled in `config/market.toml`:
 
 ```toml
-[reactors]
+[market.reactors]
 enabled        = true     # attach the reactor shunts to the AC network
 in_service_pct = 100.0    # percent of the installed fleet that is energised
 ```
@@ -320,10 +350,10 @@ Effect on the redispatch profile (full fleet, 48 h): mean bus voltage
 **1.037 → 1.023 pu** and the share of buses sitting at `vmax` **7.8 % → 0.9 %**.
 
 ### Configuration
-Controlled in the `[network]` section of `config.toml`:
+Controlled in `[market.network]` of `config/market.toml` (the N-1 `line_rating_factor` is `[shared]` in `config/run.toml`):
 
 ```toml
-[network]
+[market.network]
 voltage_band            = 0.05   # load / renewable-only buses: ±0.05 around 1.0
 gen_bus_voltage_control = true   # hold synchronous + slack buses to a tighter band
 gen_bus_vmin            = 0.98

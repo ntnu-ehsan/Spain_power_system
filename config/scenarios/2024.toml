@@ -1,0 +1,6 @@
+# ============================================================
+# Scenario "2024" — the real 2024 system
+# ============================================================
+# The defaults in run.toml, sddp.toml and market.toml ARE the 2024 setup, so
+# nothing is overridden here.  No EMPIRE data is read and output files carry
+# no suffix.

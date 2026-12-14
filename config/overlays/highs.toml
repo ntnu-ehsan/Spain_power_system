@@ -1,0 +1,7 @@
+# ============================================================
+# Overlay: train the SDDP with HiGHS (machines without a Gurobi licence)
+# ============================================================
+#   overlays = ["config/overlays/highs.toml"]   or   SPAIN_OVERLAY=config/overlays/highs.toml
+
+[sddp]
+solver = "highs"

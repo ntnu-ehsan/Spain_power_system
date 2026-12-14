@@ -28,7 +28,12 @@ xmult = length(ARGS) >= 6 ? parse(Float64, ARGS[6]) : 1.0
 xbsplit = length(ARGS) >= 7 ? lowercase(ARGS[7]) : "country_total"
 xbsplit in ("fixed", "country_total") || error("xb_split must be fixed or country_total")
 
-cfg = TOML.parsefile(joinpath(@__DIR__, "..", "config.toml"))
+# Base = the 2024 configuration (config/run.toml + sddp.toml + market.toml,
+# scenario "2024"), which is what the old tracked config.toml held, so the
+# diagnostic keeps its previous settings; written out as one complete config.
+include(joinpath(@__DIR__, "..", "config_loader.jl"))
+cfg = load_config(path = joinpath(@__DIR__, "..", "config", "run.toml"), scenario = "2024", overlays = String[])
+delete!(cfg, "_meta")
 cfg["scenario"]["label"]      = scen
 cfg["scenario"]["empire_dir"] = "Data/2035/$scen"
 cfg["midterm4"]["end_penalty"] = 0.0            # match the cuts now on disk

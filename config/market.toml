@@ -1,0 +1,213 @@
+# ============================================================
+# Market chain (run_opf.jl) — settings used by the market chain only
+# ============================================================
+# Day-ahead → ID2 → ID3 → continuous intraday → balancing → network redispatch.
+# Values shared with the SDDP (start date, N-1 factor, SDDP output files,
+# availability, gas cost, CHP) are in config/run.toml → [shared].
+# Sections are listed in the order the chain uses them.
+# ============================================================
+
+# ── Costs ───────────────────────────────────────────────────────────────────
+[market.costs]
+# 2024 system only.  Source of the Spanish gas marginal cost:
+#   true  — [shared.gas_cost] (CCGT 78, OCGT 105), the figures the SDDP water
+#           value is built on
+#   false — Data/generation_cost_pypsa_2024.csv (CCGT 93.16, OCGT 124.87)
+# Superseded by [shared.gas_srmc].enabled = true.
+gas_from_midterm = true
+
+# ── Study horizon ───────────────────────────────────────────────────────────
+[market.weeks]
+# enabled — false: the two fixed 2024 study days (2024-07-08, 2024-12-02)
+#           true : n_weeks sampled weeks on the SDDP calendar with EMPIRE
+#                  climate-year weather (week_sampling.jl); needs an EMPIRE
+#                  scenario and [market.crossborder].enabled = false
+enabled    = false
+# n_weeks — number of study weeks, integer ≥ 1 (2-3 is the target)
+n_weeks    = 2
+# contiguous — true : one climate year + start slot, consecutive weeks
+#              false: n independent (year, week) draws on distinct week slots
+contiguous = true
+# resample — false: reuse key_file if it exists (stable across runs/scenarios)
+#            true : redraw every run and overwrite key_file
+resample   = false
+# seed — RNG seed of the draw, integer; 0 = fresh entropy
+seed       = 0
+# key_file — CSV with the drawn weeks (slot, week_slot, climate_year,
+#            study_start, data_start, row_start), shared by all scenarios
+key_file   = "Data/sample_weeks.csv"
+# xb_ntc_margin — static symmetric fraction of the border capacity, number in
+#                 (0, 1]; used only when [market.weeks.ntc].enabled = false
+xb_ntc_margin = 0.65
+# xb_hurdle_eur_mwh — small cost per MWh on every corridor flow of the 4-zone
+#                     DA [EUR/MWh], ≥ 0; breaks ties between equal zonal prices
+xb_hurdle_eur_mwh = 0.5
+
+[market.weeks.ntc]
+# Hourly directional NTCs (FR→ES, ES→FR, PT→ES, ES→PT) computed before the DA
+# from the Spanish DC network (ntc_capacity.jl): zero-exchange reference
+# dispatch, import/export generation-shift keys, corner coordination.
+# enabled — true: hourly calculated limits | false: xb_ntc_margin × capacity
+enabled = true
+# reliability_margin — fraction applied after the calculation, number in (0, 1].
+#   1.0 = none (the N-1 factor is already in [shared].line_rating_factor);
+#   2024 setup: 0.8
+reliability_margin = 0.80
+# reuse — true: read cache_file when it matches the run | false: recompute
+reuse = true
+# cache_file — file name of the cache inside the results folder
+cache_file = "hourly_ntc.csv"
+# only — true: compute the NTCs and stop | false: run the chain
+only = false
+
+# ── Network model (AC redispatch) ───────────────────────────────────────────
+[market.network]
+# voltage_band — allowed deviation from 1.0 pu, number > 0 (0.05 = 0.95-1.05 pu)
+voltage_band = 0.05
+# Generator (AVR) buses held to a tighter band than load buses.
+# gen_bus_voltage_control — true | false (false = voltage_band everywhere)
+# gen_bus_vmin / gen_bus_vmax — band for generator buses [pu]
+gen_bus_voltage_control = true
+gen_bus_vmin            = 0.98
+gen_bus_vmax            = 1.03
+
+[market.reactors]
+# Shunt reactors absorbing EHV line charging; REE fleet (Dec 2024: 400 kV
+# 11 750 MVAr, ≤220 kV 3 722 MVAr) spread by line charging per bus; cached in
+# Data/reactors.csv (delete it after a line-data change).
+# enabled        — true | false
+# in_service_pct — percent of the fleet energised, number ≥ 0 (100 = all;
+#                  > 100 for sensitivity only)
+enabled        = true
+in_service_pct = 100.0
+
+[market.load]
+# Residual load power factor at transmission buses, number in (0, 1]:
+# qd = pd · tan(acos(power_factor)).  1.0 = no reactive load.
+power_factor = 0.98
+
+[market.generators]
+# apparent_power_limit — true: enforce P² + Q² ≤ S² per unit
+#                        false: relax to the ±Pmax reactive box
+apparent_power_limit   = true
+# rated_power_factor — synchronous units: S_rated = MVA / pf, number in (0, 1]
+rated_power_factor     = 0.90
+# renewable_power_factor — wind/solar: |Q| ≤ tan(acos(pf)) · P, number in (0, 1]
+renewable_power_factor = 0.95
+
+# ── Water value and hydro budget ────────────────────────────────────────────
+[market.bellman]
+# The DA uses the full SDDP cut set (files in [shared.files]); the redispatch
+# uses [market.redispatch].water_value.
+# hydro_budget — true : cap each day's reservoir output at the SDDP release
+#                false: cuts only (no daily cap)
+hydro_budget = true
+# hydro_budget_basis — "week": the SDDP weekly release ÷ 7 (default)
+#                      "day" : the literal 24-hour slice of the schedule
+hydro_budget_basis = "week"
+
+# ── Stage 1: day-ahead ──────────────────────────────────────────────────────
+[market.da]
+# Copper-plate economic dispatch of all 24 hours at once; no network limits.
+# enabled — true | false
+enabled = true
+# nuclear_min_gen_frac — must-run floor as a fraction of available Pmax,
+#                        number in [0, 1]; 0 = no floor
+nuclear_min_gen_frac = 0.8
+# nuclear_availability — fraction of nameplate available on a day not listed
+#                        in nuclear_availability_by_date, number in [0, 1]
+nuclear_availability = 0.85
+# ramp_limits — true: hour-to-hour ramp limits from
+#               Data/power_unit_tech_params.csv (nuclear 20, coal 40, CCGT 50,
+#               OCGT 100, oil 40 %/h) | false: no ramp limits
+ramp_limits = true
+
+# Per-day overrides for the two 2024 study days (OMIE cleared programme vs
+# nameplate), fraction in [0, 1].  The default coal value is
+# [shared].es_coal_availability.
+[market.da.nuclear_availability_by_date]
+"2024-07-08" = 0.93
+"2024-12-02" = 0.69
+
+[market.da.coal_availability_by_date]
+"2024-07-08" = 0.15
+"2024-12-02" = 0.32
+
+# ── Stages 2-5: intraday and balancing ──────────────────────────────────────
+[market.id2]
+# Intraday second gate, all 24 h, ID2 forecast.  enabled — true | false
+enabled = true
+
+[market.id3]
+# Intraday third gate, hours 12-23 only.  Needs id2.  enabled — true | false
+enabled = true
+
+[market.cid]
+# Continuous intraday: 24 rolling gates, one hour before delivery.
+# enabled — true | false
+enabled = true
+
+[market.balancing]
+# Balancing market after the CID, "BE" forecast column.  enabled — true | false
+enabled = true
+
+# ── Cross-border schedule (fixed 2024 study days only) ──────────────────────
+[market.crossborder]
+# enabled — true: fix the FR/PT exchange at the border buses
+#           false: no fixed exchange (must be false when weeks.enabled = true;
+#                  the 4-zone DA then clears the exchange itself)
+enabled = true
+# export_at_border — true : move the export (already inside the ES load) to the
+#                           border buses; market stages unchanged
+#                    false: drop export hours at the border (legacy)
+export_at_border = true
+# source — "observed": Data/crossborder.csv (settled 2024 exchange)
+#          "sddp"    : the SDDP's own exchange ([shared.files].exchange)
+source = "observed"
+
+# ── Network redispatch ──────────────────────────────────────────────────────
+[market.redispatch]
+# enabled — true: AC/DC OPF anchored to the market schedule | false: market only
+enabled = true
+# frozen_fuels — fuels pinned at their market set-point; "Fuel" freezes every
+#                technology, "Fuel:technology" only that one (e.g.
+#                "Hydro:run_of_river").  List of strings.
+frozen_fuels = ["Nuclear", "Biomass", "Coal"]
+# extra_line_scale_file — CSV (line_id, factor) of branches to uprate; factor =
+#                         required rating as a fraction of nameplate.
+#                         "" = none.  Scenario files set this.
+extra_line_scale_file = ""
+# power_flow — "AC": full nonlinear AC OPF (Ipopt)
+#              "DC": linear DC OPF (Gurobi); no voltage/reactive limits
+power_flow = "AC"
+# water_value — "constant" : binding cut slope as a fixed cost, hours solved
+#                            independently (fast)
+#               "piecewise": full cuts coupling the 24 hours (slow)
+water_value = "constant"
+# objective — "quadratic"    : min cost + anchor_weight · Σ (P − P_market)²
+#             "cost_weighted": min Σ c · (Δup + Δdown)
+objective     = "quadratic"
+# anchor_weight — weight of the quadratic anchor, number ≥ 0
+anchor_weight = 0.8
+# crossborder_split — how the border exchange is placed in the redispatch:
+#   "fixed"         — fixed split over the border lines
+#   "country_total" — only each country's total is fixed (needs weeks.enabled)
+crossborder_split = "fixed"
+# from_saved — "": run the whole chain
+#              "DA" | "ID2" | "ID3" | "CID" | "BAL": skip the market stages and
+#              redispatch the saved <stage>_dispatch.csv of a previous run
+from_saved = ""
+# only — "": every hour | "YYYY-MM-DD": one day | "YYYY-MM-DD HH": one hour
+#        (needs water_value = "constant")
+only = ""
+
+# Grid-reinforcement diagnostics (docs/method_grid_reinforcement_identification.md).
+# diagnostic_output — true: write the per-branch loading diagnostics | false
+diagnostic_output = false
+# Rating multipliers of the diagnostic run, numbers ≥ 1.0 (1.0 = off):
+#   diagnostic_intra_nuts_multiplier     — branches inside one NUTS3 region
+#   diagnostic_inter_nuts_multiplier     — branches between NUTS3 regions
+#   diagnostic_international_multiplier  — international links
+diagnostic_intra_nuts_multiplier    = 1.0
+diagnostic_inter_nuts_multiplier    = 1.0
+diagnostic_international_multiplier = 1.0

@@ -12,7 +12,8 @@ end
 
 # 2) Exercise the scenario loader with label forced to NECP2035
 include(joinpath(@__DIR__, "empire_scenario.jl"))
-cfg = TOML.parsefile(joinpath(@__DIR__, "config.toml"))
+include(joinpath(@__DIR__, "config_loader.jl"))
+cfg = load_config(scenario = "2024", overlays = String[])
 cfg["scenario"]["label"] = "NECP2035"
 @assert empire_active(cfg)
 @assert empire_suffix(cfg) == "_NECP2035"

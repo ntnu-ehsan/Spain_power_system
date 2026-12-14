@@ -40,7 +40,10 @@ using JuMP, SDDP
 import JSON
 
 # ── configuration ────────────────────────────────────────────
-cfg  = TOML.parsefile(joinpath(@__DIR__, "config.toml"))
+# Superseded by midterm_sddp4.jl; kept for reference.  Its settings are in
+# legacy/config_midterm.toml; data and results paths are relative to the repo root.
+const ROOT = dirname(@__DIR__)
+cfg  = TOML.parsefile(joinpath(@__DIR__, "config_midterm.toml"))
 mcfg = cfg["midterm"]
 
 const BGN_DATE    = Date(cfg["bellman"]["bgn_date"])
@@ -57,10 +60,10 @@ const END_PENALTY = Float64(get(mcfg, "end_penalty", 150.0))
 const SOLVER      = lowercase(String(mcfg["solver"]))
 const SIM_YEAR    = Int(mcfg["sim_year"])
 const YEAR_STRIDE = Int(get(mcfg, "year_stride", 1))
-const CUTS_OUT    = joinpath(@__DIR__, mcfg["cuts_out"])
-const VOLUME_OUT  = joinpath(@__DIR__, mcfg["volume_out"])
-const SMSPP_IN    = joinpath(@__DIR__, "Data", "smspp_in")
-const TS_DIR      = joinpath(@__DIR__, "Data", "ts")
+const CUTS_OUT    = joinpath(ROOT, mcfg["cuts_out"])
+const VOLUME_OUT  = joinpath(ROOT, mcfg["volume_out"])
+const SMSPP_IN    = joinpath(ROOT, "Data", "smspp_in")
+const TS_DIR      = joinpath(ROOT, "Data", "ts")
 
 @assert 168 % BLOCK_HOURS == 0 && 24 % BLOCK_HOURS == 0 "block_hours must divide 24"
 
@@ -391,7 +394,7 @@ end
 # the last run and writes per-block prices / flows / dispatch of simulated
 # policies to results/midterm_diag.csv (for validating the trained policy).
 if "resim" in ARGS
-    SDDP.read_cuts_from_file(model, add_suffix(joinpath(@__DIR__, "results", "midterm_cuts.json")))
+    SDDP.read_cuts_from_file(model, add_suffix(joinpath(ROOT, "results", "midterm_cuts.json")))
     iES  = [i for i in 1:length(therm) if therm[i].zone == "ES"]
     coal = [i for i in iES if occursin("coal", lowercase(therm[i].name))]
     peak = [i for i in iES if therm[i].cost > 100.0]            # gas/oil/diesel
@@ -421,14 +424,14 @@ if "resim" in ARGS
                      st[:fFR][b], st[:fPT][b], st[:coal][b], st[:peak][b], st[:nuc][b],
                      st[:res][b], st[:turb][b], st[:shed][b], st[:dem][b]))
     end
-    out_diag = add_suffix(joinpath(@__DIR__, "results", "midterm_diag.csv"))
+    out_diag = add_suffix(joinpath(ROOT, "results", "midterm_diag.csv"))
     CSV.write(out_diag, diag)
     println("Wrote $(nrow(diag)) diagnostic rows ($nrep replications) → $out_diag")
     exit(0)
 end
 
 # ── train ────────────────────────────────────────────────────
-log_file = add_suffix(joinpath(@__DIR__, "results", "midterm_sddp.log"))
+log_file = add_suffix(joinpath(ROOT, "results", "midterm_sddp.log"))
 SDDP.train(model; iteration_limit = ITERATIONS, log_file = log_file)
 lb = SDDP.calculate_bound(model)
 @printf "Training done: %d iterations, lower bound %.4e EUR\n" ITERATIONS lb
@@ -440,7 +443,7 @@ lb = SDDP.calculate_bound(model)
 # SDDP.jl versions (absolute  θ ≥ b + a·x  vs relative to the sampled state
 # θ ≥ b + a·(x − x̂)), so both are evaluated against SDDP.ValueFunction and the
 # matching one is used.
-cuts_json = add_suffix(joinpath(@__DIR__, "results", "midterm_cuts.json"))
+cuts_json = add_suffix(joinpath(ROOT, "results", "midterm_cuts.json"))
 SDDP.write_cuts_to_file(model, cuts_json)
 nodes = JSON.parsefile(cuts_json)
 
@@ -508,6 +511,6 @@ for (t, stage) in enumerate(sims[1]), (col, key) in
 end
 CSV.write(add_suffix(VOLUME_OUT), vol)
 println("Wrote volume trajectory (climate year $SIM_YEAR) → $(add_suffix(VOLUME_OUT))")
-println("\nTo use these cuts in the market chain, point [bellman] in config.toml at:")
+println("\nTo use these cuts in the market chain, set [shared.files] in config/run.toml to:")
 println("  bellman_file = \"$(mcfg["cuts_out"])\"")
 println("  volume_file  = \"$(mcfg["volume_out"])\"")

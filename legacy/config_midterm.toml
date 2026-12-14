@@ -1,0 +1,24 @@
+# ============================================================
+# Settings of the superseded 3-zone SDDP (legacy/midterm_sddp.jl)
+# ============================================================
+# A 3-zone (FR/ES/PT) weekly hydro-thermal SDDP, replaced by the 4-node
+# midterm_sddp4.jl.  Kept for reference only.
+#   julia --project=. legacy/midterm_sddp.jl
+
+[bellman]
+# First hour of the horizon, "YYYY-MM-DD".
+bgn_date = "2024-07-02"
+
+[midterm]
+n_stages    = 78         # weekly stages, integer ≥ 1
+block_hours = 2          # within-week step [h], must divide 24
+iterations  = 150        # SDDP training iterations, integer ≥ 1
+voll        = 3000.0     # unserved-energy penalty [EUR/MWh]
+end_fill    = 1.0        # end target as a fraction of the initial volume
+end_penalty = 150.0      # terminal water value [EUR/MWh]; 0 = no target
+solver      = "gurobi"   # "gurobi" | "highs"
+sim_year    = 1982       # climate year of the exported volume trajectory (1982-2018)
+year_stride = 1          # use every k-th climate year, integer ≥ 1 (1 = all 37)
+seed        = 1234       # random seed, integer
+cuts_out    = "Data/BellmanValuesOUT_sddp.csv"   # path relative to the repo root
+volume_out  = "Data/Volume_Scen0_OUT_sddp.csv"   # path relative to the repo root

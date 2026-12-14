@@ -2,8 +2,12 @@
 # Sequential driver for the EMPIRE 2035 runs on Solstorm.
 #
 #   cd <repo>
-#   julia --project=. cluster/make_configs.jl        # once, writes cluster/config_*.toml
-#   nohup bash cluster/run_all.sh > cluster/run_all.log 2>&1 &
+#   bash cluster/run_all.sh 2>&1 | tee cluster/run_all.log
+#
+# Configuration: config/run.toml + config/sddp.toml + config/market.toml +
+# config/scenarios/<scenario>.toml (+ SPAIN_OVERLAY), merged by
+# config_loader.jl.  Nothing is generated; each phase prints the merged
+# settings and writes them to results/ (effective_config*.toml).
 #
 # Phases
 #   midterm  midterm_sddp4.jl  — Bellman cuts, volume/turbine/exchange schedules
@@ -14,17 +18,16 @@
 # gains nothing while risking the node's memory.
 #
 # Resuming
-# A phase is skipped only when its output is NEWER than the config that would
-# produce it.  Regenerating cluster/config_*.toml therefore invalidates every
-# result automatically — which is what you want here, since results/<label>/ and
-# Data/*_sddp4_<label>.csv already hold output from the previous settings and a
-# plain "does the file exist" check would silently skip the whole point of the
-# run.  A restart after a crash still skips what this config already finished.
+# A phase is skipped only when its output is NEWER than every file under
+# config/ (and the overlay files).  Editing any config file therefore
+# invalidates the results automatically; a restart after a crash still skips
+# what the current config already finished.
 #
 # Env overrides
 #   SCENARIOS  space-separated subset          (default: all four)
 #   PHASES     "midterm", "chain", or both     (default: both)
 #   FORCE      1 = redo everything regardless  (default: 0)
+#   SPAIN_OVERLAY  extra config overlays, e.g. config/overlays/highs.toml
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -58,11 +61,12 @@ say "phases   : $PHASES"
 
 fail=0
 for scen in $SCENARIOS; do
-  cfg="cluster/config_${scen}.toml"
-  if [ ! -f "$cfg" ]; then
-    say "MISSING $cfg — run: julia --project=. cluster/make_configs.jl"
+  if [ ! -f "config/scenarios/${scen}.toml" ]; then
+    say "MISSING config/scenarios/${scen}.toml"
     fail=1; continue
   fi
+  # newest config file that can affect this run
+  cfg=$(ls -t config/*.toml config/scenarios/*.toml $(echo "${SPAIN_OVERLAY:-}" | tr ',' ' ') 2>/dev/null | head -1)
   for phase in $PHASES; do
     marker=$(done_marker "$phase" "$scen")
     if [ "$FORCE" != "1" ] && [ -f "$marker" ] && [ "$marker" -nt "$cfg" ]; then
@@ -72,8 +76,8 @@ for scen in $SCENARIOS; do
     log="$LOGS/${scen}_${phase}.log"
     say "START $scen/$phase -> $log"
     start=$(date +%s)
-    SPAIN_CONFIG="$cfg" julia --project=. "$(script_for "$phase")" > "$log" 2>&1
-    rc=$?
+    SPAIN_SCENARIO="$scen" julia --project=. "$(script_for "$phase")" 2>&1 | tee "$log"
+    rc=${PIPESTATUS[0]}
     mins=$(( ($(date +%s) - start) / 60 ))
     if [ $rc -eq 0 ] && [ -f "$marker" ]; then
       say "OK    $scen/$phase in ${mins}m"

@@ -1,0 +1,15 @@
+# ============================================================
+# Overlay: the two fixed 2024 study days instead of sampled weeks
+# ============================================================
+# For a 2035 scenario this reproduces the old cluster/make_configs.jl default
+# (2035 fleet on 2024-07-08 and 2024-12-02 with the observed 2024 exchange).
+#   overlays = ["config/overlays/fixed_study_days.toml"]
+
+[market.weeks]
+enabled = false
+
+[market.crossborder]
+enabled = true
+
+[market.redispatch]
+crossborder_split = "fixed"

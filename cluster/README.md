@@ -1,59 +1,64 @@
 # Running the 2035 chain on Solstorm
 
-Everything here is a thin wrapper around the two scripts that already run on the
-cluster — `midterm_sddp4.jl` and `run_opf.jl`. Nothing about the Julia
-environment, Gurobi or Ipopt/HSL changes; only the settings the runs use.
+Everything here is a thin wrapper around the two model scripts —
+`midterm_sddp4.jl` and `run_opf.jl`. Both read the layered configuration in
+`config/` (see the main README, *Configuration*); nothing is generated per run.
 
-## What is different from the version already on the cluster
+## Which settings a scenario uses
 
-| Setting | Was | Now | Why |
-| ------- | --- | --- | --- |
-| `[midterm4].end_penalty` | `150.0` | `0.0` | The end-of-horizon reservoir target printed an artificial −150 EUR/MWh ceiling onto the cut slopes (1.75 % of ES slopes sat exactly on it). Over 78 weekly stages the terminal effect only reaches back to week ~74, so the 52-week window the market chain uses is already clean without it. Verified on NECPEssentials and Trinity: the reservoir does not drain, and in Trinity the trajectory came out *fuller* (7 % of the year near empty against 15 % with the penalty). |
-| `[redispatch].from_saved` | `"BAL"` | `""` | `"BAL"` skips market stages 1–5 and replays only the redispatch. Fine for tuning the OPF, but not a chain run. |
-| `[redispatch].extra_line_scale_file` | Trinity's file for every scenario | per scenario | The reinforcement list was derived *for Trinity*; applying it elsewhere reinforces lines that scenario never overloaded. Only Trinity has one so far. |
-| `Data/power_unit_tech_params.csv` | Gas CC ramp 100 %/h | 50 %/h | Changes CCGT unit staging in the day-ahead. Comes with `git pull`. |
+`config/scenarios/<label>.toml` lists what the scenario changes. The 2035
+scenarios include `config/scenarios/2035_common.toml`:
 
-`[weeks].enabled` stays **false**, matching the runs already in `results/<label>/`,
-so this is a like-for-like re-verification. Turning it on switches to the sampled
-multi-week horizon with the joint ES/PT/FR/EU day-ahead — a different experiment;
-pass `--weeks=on` to `make_configs.jl` if that is what you want.
+| Setting | 2035 value | Why |
+| ------- | ---------- | --- |
+| `[shared].line_rating_factor` | `0.70` | the single N-1 factor, for branches, borders and the SDDP NTCs (decision 2026-12-14) |
+| `[market.weeks.ntc].reliability_margin` | `1.0` | no extra NTC margin on top of the N-1 factor |
+| `[sddp].end_penalty` | `0.0` | the terminal effect reaches back only to week ~74; the 52-week market window is clean without it |
+| `[market.weeks]` | 2 sampled weeks, `cluster/sample_weeks_market_summer_winter.csv` | one winter and one summer peak-demand week, identical across scenarios |
+| `[market.crossborder].enabled` | `false` | the 4-zone DA clears the exchange itself |
+| `[market.redispatch].extra_line_scale_file` | per scenario | the reinforcement derived for that scenario |
+
+The old "two fixed 2024 study days on the 2035 fleet" setup is the overlay
+`config/overlays/fixed_study_days.toml`.
 
 ## Run it
 
 ```bash
 git pull
-julia --project=. cluster/make_configs.jl          # writes cluster/config_<label>.toml
-nohup bash cluster/run_all.sh > cluster/run_all.log 2>&1 &
-tail -f cluster/run_all.log
+bash cluster/run_all.sh 2>&1 | tee cluster/run_all.log
 ```
 
-Runs are strictly sequential — each Julia process holds ~1.5 GB and one solver
-thread, and two at once on one node gains nothing. Eight jobs: four scenarios ×
-{midterm, chain}.
+Each phase prints the merged settings (initial fill, minimum volume, N-1 factor,
+solver, iterations, and every value a scenario/overlay file changed) at the top
+of its log and writes them to `results/midterm4_effective_config_<label>.toml` or
+`results/<label>/effective_config.toml`. Check those lines before leaving a long
+run alone.
 
-| Phase | Script | Per scenario | Writes |
-| ----- | ------ | ------------ | ------ |
-| `midterm` | `midterm_sddp4.jl` | ~40 min | `Data/{BellmanValuesOUT,Volume_Scen0_OUT,TurbineSchedule,ExchangeSchedule}_sddp4_<label>.csv` |
-| `chain` | `run_opf.jl` | 1–3 h | `results/<label>/` |
+Runs are strictly sequential — each Julia process holds ~1.5 GB and one solver
+thread, and two at once on one node gains nothing.
+
+| Phase | Script | Writes |
+| ----- | ------ | ------ |
+| `midterm` | `midterm_sddp4.jl` | `Data/{BellmanValuesOUT,Volume_Scen0_OUT,TurbineSchedule,ExchangeSchedule}_sddp4_<label>.csv` |
+| `chain` | `run_opf.jl` | `results/<label>/` |
 
 The chain reads the cuts the midterm phase writes, so midterm runs first for each
 scenario; if it fails, that scenario's chain is skipped rather than run on stale
 cuts.
 
-Subsets and re-runs:
+Subsets, overlays and re-runs:
 
 ```bash
-SCENARIOS="GoRES REPowerEU++" bash cluster/run_all.sh
+SCENARIOS="Trinity NECPEssentials" bash cluster/run_all.sh
 PHASES=midterm bash cluster/run_all.sh
+SPAIN_OVERLAY=config/overlays/highs.toml bash cluster/run_all.sh   # no Gurobi licence
 FORCE=1 bash cluster/run_all.sh
 ```
 
-**Resuming.** A phase is skipped only when its output is *newer than the config
-that would produce it*. Regenerating the configs therefore invalidates every
-previous result automatically — which matters here, because `results/<label>/`
-and `Data/*_sddp4_<label>.csv` already hold output from the old settings, and a
-plain existence check would silently skip the entire point of the run. A restart
-after a crash still skips what this config already finished.
+**Resuming.** A phase is skipped only when its output is *newer than every file
+under `config/`* (and the overlays). Editing any config file therefore
+invalidates the previous results automatically; a restart after a crash still
+skips what the current config already finished.
 
 ## Data
 
@@ -92,7 +97,7 @@ and then runs `derive_reinforcement.py`. The generated config uses DC
 redispatch, `diagnostic_output = true`, hourly coordinated NTC with a 0.70
 reliability margin, and no manual reinforcement list. ID2, ID3, CID, and
 balancing are bypassed: the DA schedule and profiles feed redispatch directly.
-The normal 0.8 rating derate and EMPIRE's nodal corridor capacities remain
+The 2024 base settings (0.8 rating derate) and EMPIRE's nodal corridor capacities remain
 fixed. The multiplier applies only to Spanish
 branches whose endpoints are in the same NUTS3 region. The optional fourth
 argument gives Spanish inter-NUTS3 corridors (including `NEWES_*`) a bounded

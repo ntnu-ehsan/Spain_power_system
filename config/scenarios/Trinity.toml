@@ -1,0 +1,12 @@
+# ============================================================
+# Scenario "Trinity" — EMPIRE Trinity 2035
+# ============================================================
+include = ["2035_common.toml"]
+
+[scenario]
+# EMPIRE run folder (Input/Tab + Output).
+empire_dir = "Data/2035/Trinity"
+
+[market.redispatch]
+# Line-specific reinforcement derived from the intra 2.5 / inter 3.0 sweep.
+extra_line_scale_file = "results/Trinity_sens_hourlyntc0p7_intra2p5_inter3p0_da_rd/reinforcement_combined.csv"

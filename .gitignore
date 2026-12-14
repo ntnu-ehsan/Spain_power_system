@@ -5,3 +5,7 @@ results/power_flow_map.html
 cluster/config_*.toml
 cluster/logs/
 cluster/*.log
+
+# machine-specific config overlays
+config/local/*
+!config/local/README.md

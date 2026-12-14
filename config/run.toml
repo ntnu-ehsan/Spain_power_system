@@ -1,0 +1,229 @@
+# ============================================================
+# Spain Power System — main run file
+# ============================================================
+# This file decides WHAT runs and holds every value the mid-term SDDP and the
+# market chain must agree on.  Model-specific settings live in:
+#   config/sddp.toml               mid-term SDDP (midterm_sddp4.jl)
+#   config/market.toml             market chain + redispatch (run_opf.jl)
+#   config/scenarios/<name>.toml   what a scenario changes relative to those
+#   config/local/*.toml            machine-specific overlays (not tracked by git)
+#
+# Merge order (later wins, key by key):
+#   run.toml → sddp.toml → market.toml → scenarios/<scenario>.toml → overlays
+# A [shared] value may only be set here, in a scenario file or in an overlay —
+# never in sddp.toml / market.toml (the loader stops with an error).
+#
+# Run:   julia --project=. run.jl            (phases below)
+#        julia --project=. midterm_sddp4.jl  (SDDP only, same config)
+#        julia --project=. run_opf.jl        (market only, same config)
+# Every run prints the merged settings at start-up and writes them to
+# results/.../effective_config*.toml.
+#
+# Environment overrides (cluster scripts):
+#   SPAIN_SCENARIO=<name>        replaces [run].scenario
+#   SPAIN_PHASES="sddp,market"   replaces [run].phases (run.jl only)
+#   SPAIN_OVERLAY=a.toml,b.toml  appended to [run].overlays
+#   SPAIN_CONFIG=<file>          another run file; a file WITHOUT a [run] table
+#                                is read as a complete old-style config.toml
+# ============================================================
+
+[run]
+# Which models run.jl executes, in this order.
+#   ["sddp", "market"] — train the SDDP, then run the market chain on its cuts
+#   ["sddp"]           — SDDP only (writes cuts / volume / turbine / exchange)
+#   ["market"]         — market chain only, on SDDP outputs already on disk
+phases = ["sddp", "market"]
+
+# Scenario = file name in config/scenarios/ (without .toml).
+#   "2024"            — the real 2024 system (no EMPIRE data, no file suffix)
+#   "Trinity"         — EMPIRE Trinity 2035
+#   "NECPEssentials"  — EMPIRE NECPEssentials 2035
+#   "GoRES", "REPowerEU++" — other EMPIRE 2035 runs (not in the study focus)
+# Any label other than "2024" activates the EMPIRE future system and suffixes
+# every output file with "_<label>"; the market chain writes to results/<label>/.
+scenario = "2024"
+
+# Extra files applied after the scenario, in order (paths relative to the repo
+# root or to this folder).  Typical use: machine-specific settings, e.g.
+#   overlays = ["config/local/pc.toml"]      # e.g. [sddp] solver = "highs"
+# [] = none.
+overlays = []
+
+# ============================================================
+[scenario]
+# EMPIRE scenario settings (ignored when scenario = "2024").
+# The scenario files set empire_dir; these are the common defaults.
+#
+# What an EMPIRE scenario replaces (empire_scenario.jl):
+#   installed capacities per zone/tech  ← <empire_dir>/Output/genInstalledCap.tab
+#   marginal costs                      ← Output/marginal_costs.csv + CO2 adder
+#   annual demand per zone              ← Input/Tab/Node_ElectricAnnualDemand.tab
+#   cross-zone NTCs                     ← Output/transmissionInstalledCap.tab
+#   pumped hydro + Li-ion BESS          ← Output/stor{PW,EN}InstalledCap.tab
+# Hourly shapes, the bus-level network and reservoir volumes/inflows stay at
+# their 2024 sources; the Spanish unit fleet is scaled per technology.
+
+# EMPIRE period index.  Integer: 1 = 2025-2030, 2 = 2030-2035, ...
+period = 2
+
+# How the EMPIRE expansion is placed on the bus-level grid (empire_nodal.jl).
+#   "nodal" — NUTS3 resolution: per (NUTS3, tech) scaling, greenfield units on
+#             the region's highest-load buses, EMPIRE corridor capacities scale
+#             the crossing lines, BESS sited per NUTS3 node
+#   "zonal" — one national growth ratio per tech, corridors ignored, BESS on
+#             the 20 largest load buses
+disaggregation = "nodal"
+
+# CO2 price.  EMPIRE ran against an emission cap, so its own CO2 price is 0;
+# the cap's shadow price comes from the EnVis CO2 price table instead.
+#   ES @ 2035: GoRES 1703.0 | NECPEssentials 368.0 | REPowerEU++ 314.8 | Trinity 63.1 EUR/t
+# co2_price_file   — path of the EnVis table; "" = General_CO2Price.tab (zeros)
+co2_price_file   = "Data/EU-EnVis-2060_Annual_Regional_CO2_Prices_v1.2.0.csv"
+# co2_price_region — region column of that table: "ES" | "Europe (average)"
+co2_price_region = "ES"
+# Optional, not set by default:
+#   co2_price_year  = 2035        — integer year; default 2025 + 5 × period
+#   co2_price_model = "Trinity"   — model name in the table; default basename(empire_dir)
+#   co2_price       = 63.1        — number [EUR/t]; overrides everything above
+#                                   (0.0 = no carbon cost)
+
+# Unit of Generator_CO2Content.tab.
+#   "electric" — tCO2 per GJ of electricity: adder = 3.6 × content × price (default)
+#   "fuel"     — tCO2 per GJ of fuel:        adder = 3.6 × content / η × price
+#   "auto"     — detect from the data (equal CCGT and OCGT content ⇒ "fuel")
+co2_content_basis = "electric"
+
+# Thermal availability of the scenario fleet (SDDP all zones, market chain
+# foreign zones and Spanish units).
+#   "empire" — EMPIRE Generator_GeneratorTypeAvailability.tab (thermal 0.8,
+#              nuclear 0.837, bio/geo 0.9, waste 0.95; hydro regulated 0.33 is
+#              NOT applied — reservoirs are limited by inflow and storage)
+#   "config" — the factors in [shared.availability] below
+availability = "empire"
+
+# BioCCS negative-emission credit (BioCCS has negative CO2 content).
+#   false — credit settled outside the energy market: adder floored at 0
+#   true  — credit clears in the market: BioCCS gets a negative marginal cost
+negative_co2_credit = false
+
+# ============================================================
+[shared]
+# Values both models must use identically.  A scenario file may override them.
+
+# First hour of the SDDP horizon = calendar origin of every stage lookup in the
+# market chain.  Date "YYYY-MM-DD".
+start_date = "2024-07-02"
+
+# SDDP stage length [h].  168 = one week (the only value the SDDP supports).
+stage_hours = 168
+
+# The single N-1 security factor: fraction of the thermal rating available on
+# every AC line, transformer, HVDC link and border in the market chain, and on
+# the cross-zone NTCs of the SDDP.  Number in (0, ∞): 0.7 = 70 % of nameplate,
+# 1.0 = full rating, > 1 only for diagnostic uprating.
+# 2024 setup: 0.8 (the 2035 scenarios set 0.7 in scenarios/2035_common.toml).
+line_rating_factor = 0.8
+
+# Spanish coal availability (fraction of the 2 900 MW nameplate that was still
+# available in 2024).  Number in [0, 1].  Used by the 2024 SDDP fleet and as the
+# market chain's default for days not listed in
+# [market.da.coal_availability_by_date].  0.35 = most of the fleet had closed.
+es_coal_availability = 0.35
+
+[shared.files]
+# Files the SDDP writes and the market chain reads.  Scenario runs add
+# "_<label>" before the extension automatically.
+# cuts     — Bellman cuts (Timestep, a_0 = FR slope, a_1 = ES slope, b)
+cuts     = "Data/BellmanValuesOUT_sddp4.csv"
+# volume   — hourly reservoir volume trajectory of the sim_year climate year
+volume   = "Data/Volume_Scen0_OUT_sddp4.csv"
+# turbine  — hourly reservoir turbine schedule; source of the daily hydro budget
+turbine  = "Data/TurbineSchedule_sddp4.csv"
+# exchange — hourly ES-FR / ES-PT net import of the SDDP policy
+#            (used only when [market.crossborder].source = "sddp")
+exchange = "Data/ExchangeSchedule_sddp4.csv"
+
+[shared.availability]
+# Mean thermal availability (maintenance + forced outages), fraction in [0, 1].
+# Used only when [scenario].availability = "config"; per-zone overrides below.
+Nuclear    = 0.90
+Coal       = 0.90
+Lignite    = 0.90
+"Gas CCGT" = 0.90
+"Gas OCGT" = 0.95
+Oil        = 0.90
+Bio        = 0.85
+Waste      = 0.85
+Geo        = 0.90
+
+[shared.availability.FR]
+# Zone override: French nuclear ran at ~70 % CF in 2024 (heavy maintenance).
+Nuclear    = 0.85
+
+[shared.gas_cost]
+# 2024 gas marginal cost per zone [EUR/MWh_el] (fuel/η + CO2 + VOM): Iberia on
+# MIBGAS, FR/EU on TTF.  2024 system only (scenario runs use EMPIRE costs):
+# the SDDP uses ES/PT when [sddp].gas_price_source = "config" and FR/EU always;
+# the market chain uses ES when [market.costs].gas_from_midterm = true.
+# Numbers ≥ 0.
+ccgt = { ES = 78.0, PT = 78.0, FR = 87.0, EU = 87.0 }
+ocgt = { ES = 105.0, PT = 105.0, FR = 117.0, EU = 117.0 }
+
+[shared.gas_srmc]
+# Gas marginal cost from OBSERVED daily prices (fuel_prices.jl), 2024 only:
+#   SRMC [EUR/MWh_el] = P_gas / eta + 3.6 × co2_content × P_CO2 + vom
+# The SDDP uses its weekly mean when [sddp].gas_price_source = "mibgas"; the
+# market chain uses the daily value when enabled = true.  Gas burned on day D
+# is priced from the D-1 MIBGAS GDAES_D+1 quote and the last EUA settlement on
+# or before D-1.  Scenario runs keep EMPIRE's own costs.
+# enabled — true | false (false = [shared.gas_cost] or the pypsa table)
+enabled     = true
+# mibgas_file / carbon_file — CSV paths (daily MIBGAS, EUA settlements)
+mibgas_file = "Data/MIBGAS_Data_2024.csv"
+carbon_file = "Data/Carbon Emissions Price.csv"
+# eta — net efficiency (fraction); co2_content — tCO2 per GJ of ELECTRICITY
+# (efficiency already divided in); vom — variable O&M [EUR/MWh].  All from the
+# EMPIRE input tables (Generator_Efficiency / _CO2Content / _VariableOMCosts).
+eta         = { ccgt = 0.5600044800358402, ocgt = 0.4250074376301585 }
+co2_content = { ccgt = 0.09735481800000001, ocgt = 0.128053746 }
+vom         = { ccgt = 4.68, ocgt = 5.76 }
+
+[shared.chp]
+# Industrial cogeneration / waste / mini-hydro — the OMIE group "Cogeneración /
+# Residuos / Mini hidráulica", absent from generations.csv.  Sized by splitting
+# that group against ENTSO-E fuel metering on the two 2024 study days (Paper §5.1).
+# The market chain uses it in every run; the SDDP uses it for the 2024 system
+# only (scenario runs use [sddp].scenario_cogeneration_* instead).
+# enabled — true | false
+enabled = true
+
+# Block sizes [MW], ≥ 0, for any day without a by_date entry.
+gas_mw       = 2600.0
+waste_mw     =  700.0
+minihydro_mw =  400.0
+
+# Offer prices [EUR/MWh] and technical minimum as a fraction of the block [0, 1].
+# gas: heat-led, most fuel charged to heat → bid below the lowest observed July
+# pool price (32), hence 22; the minimum follows the uninterruptible steam load.
+gas_cost_eur_mwh       = 22.0
+gas_min_frac           = 0.86
+# waste / mini-hydro: ~zero cost, no price response in OMIE data → near must-run.
+waste_cost_eur_mwh     = 0.0
+waste_min_frac         = 0.90
+minihydro_cost_eur_mwh = 0.0
+minihydro_min_frac     = 0.90
+
+# Number of largest-demand buses each block is spread over (integer ≥ 1).
+# Only the AC redispatch sees the siting.
+siting_buses = 100
+
+# Per-day block sizes [MW] for the two 2024 study days (keys "YYYY-MM-DD").
+[shared.chp.by_date."2024-07-08"]
+gas_mw       = 2260.0
+waste_mw     =  730.0
+minihydro_mw =  420.0
+
+[shared.chp.by_date."2024-12-02"]
+gas_mw       = 2920.0
+waste_mw     =  650.0
+minihydro_mw =  350.0

@@ -1,0 +1,8 @@
+# ============================================================
+# Scenario "REPowerEU++" — EMPIRE 2035 (outside the study focus)
+# ============================================================
+include = ["2035_common.toml"]
+
+[scenario]
+# EMPIRE run folder (Input/Tab + Output).
+empire_dir = "Data/2035/REPowerEU++"

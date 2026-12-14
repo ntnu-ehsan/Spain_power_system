@@ -59,15 +59,12 @@ include("empire_scenario.jl")
 include("fuel_prices.jl")
 
 # ── configuration ────────────────────────────────────────────
-# SPAIN_CONFIG points a run at an alternative config file, exactly as in
-# run_opf.jl — the two must honour the same override or a scenario A/B lands
-# the market chain on cuts trained for a different system.  Without this the
-# env var was silently ignored here and the run retrained the tracked config's
-# scenario while writing to the file names that config implies.
-const CONFIG_PATH = get(ENV, "SPAIN_CONFIG", joinpath(@__DIR__, "config.toml"))
-cfg  = TOML.parsefile(CONFIG_PATH)
-CONFIG_PATH == joinpath(@__DIR__, "config.toml") ||
-    println("Config         : $CONFIG_PATH")
+# config/run.toml + sddp.toml + market.toml + scenarios/<name>.toml + overlays,
+# merged by config_loader.jl into the legacy layout ([midterm4] = [sddp]).
+# SPAIN_CONFIG / SPAIN_SCENARIO / SPAIN_OVERLAY work exactly as in run_opf.jl.
+include("config_loader.jl")
+cfg  = load_config()
+print_config_summary(cfg)
 mcfg = cfg["midterm4"]
 
 # [scenario]: label != "2024" replaces capacities / costs / demand / NTCs /
@@ -76,6 +73,8 @@ mcfg = cfg["midterm4"]
 const SCEN_ACTIVE = empire_active(cfg)
 const SCEN_SUFFIX = empire_suffix(cfg)
 const EMP = SCEN_ACTIVE ? load_empire_scenario(cfg) : nothing
+println("Effective config → ", write_effective_config(cfg,
+        joinpath(@__DIR__, "results", "midterm4_effective_config$(SCEN_SUFFIX).toml")))
 
 const BGN_DATE    = Date(cfg["bellman"]["bgn_date"])
 const N_STAGES    = Int(mcfg["n_stages"])
@@ -109,7 +108,7 @@ const TURBINE_OUT = joinpath(@__DIR__, empire_suffixed(
 # budget whatever weather the market week itself used.
 const TURBINE_BASIS = lowercase(String(get(mcfg, "turbine_basis", "mean")))
 TURBINE_BASIS in ("mean", "sim_year") ||
-    error("config.toml: [midterm4].turbine_basis must be \"mean\" or \"sim_year\"")
+    error("config: [sddp].turbine_basis must be \"mean\" or \"sim_year\"")
 # Hourly ES-FR / ES-PT net position of the simulated policy (import into ES
 # positive).  Consumed by the market chain only when [crossborder].source =
 # "sddp"; written unconditionally so the two exchange sources can be compared.
@@ -334,7 +333,7 @@ therm = vcat(iberia_therm, eur_therm)
 # as a STATE variable, taking the value function from 3 to 4 dimensions.
 const GAS_SRC = lowercase(String(get(mcfg, "gas_price_source", "config")))
 GAS_SRC in ("config", "mibgas") ||
-    error("config.toml: [midterm4].gas_price_source must be \"config\" or \"mibgas\"")
+    error("config: [sddp].gas_price_source must be \"config\" or \"mibgas\"")
 
 # unit index ⇒ :ccgt | :ocgt for the Iberian gas fleet, `nothing` otherwise.
 const GAS_KIND = [
@@ -415,7 +414,9 @@ if SCEN_ACTIVE
               cost = EMP.costs[t], src = "EMPIRE $(EMP.label)")
              for z in ZONES for t in EMPIRE_THERMAL_TECHS
              if get(EMP.caps[z], t, 0.0) > 0.0]
-    push!(therm, (zone = "ES", tech = "Cogeneration", pmax = 2400.0, cost = 50.0,
+    push!(therm, (zone = "ES", tech = "Cogeneration",
+pmax = Float64(get(mcfg, "scenario_cogeneration_mw", 2400.0)),
+cost = Float64(get(mcfg, "scenario_cogeneration_cost", 50.0)),
                   src = "added (REE 2024 CHP)"))
 
     # ES VRE: EMPIRE capacities, EMPIRE real-weather shapes; run-of-river keeps
@@ -621,7 +622,7 @@ end
 # SS_SeasonalStorage annual total, so the shape can be tested on its own.
 const ES_INFLOW_SRC = lowercase(String(get(mcfg, "es_inflow_source", "edf")))
 ES_INFLOW_SRC ∈ ("edf", "empire", "empire_scaled") ||
-    error("config.toml: [midterm4].es_inflow_source must be " *
+    error("config: [sddp].es_inflow_source must be " *
           "\"edf\", \"empire\" or \"empire_scaled\"")
 # mean MW over every hour of the EMPIRE series ⇒ its implied annual MWh
 const ES_INFLOW_SCALE = if ES_INFLOW_SRC == "empire_scaled"
@@ -959,6 +960,5 @@ for (t, stage) in enumerate(sims[1]), (col, k) in
 end
 CSV.write(EXCHANGE_OUT, xsched)
 @printf "Wrote exchange schedule → %s  (mean FR %+.0f MW | PT %+.0f MW, + = import to ES)\n" EXCHANGE_OUT mean(xsched.Import_FR_MW) mean(xsched.Import_PT_MW)
-println("\nTo use these cuts in the market chain, point [bellman] in config.toml at:")
-println("  bellman_file = \"$(mcfg["cuts_out"])\"")
-println("  volume_file  = \"$(mcfg["volume_out"])\"")
+println("\nThe market chain reads these files through [shared.files] in config/run.toml")
+println("(same scenario ⇒ same \"_<label>\" suffix); nothing to repoint.")

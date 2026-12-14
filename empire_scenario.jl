@@ -152,7 +152,7 @@ end
 function scenario_availability(cfg, emp)
     src = lowercase(String(get(get(cfg, "scenario", Dict()), "availability", "empire")))
     src in ("empire", "config") ||
-        error("config.toml: [scenario].availability must be \"empire\" or \"config\", got \"$src\"")
+        error("config: [scenario].availability must be \"empire\" or \"config\", got \"$src\"")
     src == "config" && return config_availability(cfg)
     return (z, t) -> get(emp.avail, String(t),
                          get(emp.avail, empire_avail_key(t), 1.0))

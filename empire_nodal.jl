@@ -759,7 +759,8 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     using TOML
     @isdefined(load_empire_scenario) || include("empire_scenario.jl")
-    cfg = TOML.parsefile(joinpath(@__DIR__, "config.toml"))
+    include(joinpath(@__DIR__, "config_loader.jl"))
+    cfg = load_config()
     empire_active(cfg) || error("[scenario] label = \"2024\" — nothing to disaggregate")
     label = empire_label(cfg)
     emp   = load_empire_scenario(cfg)

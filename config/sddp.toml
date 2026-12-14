@@ -1,0 +1,99 @@
+# ============================================================
+# Mid-term SDDP (midterm_sddp4.jl) — settings used by the SDDP only
+# ============================================================
+# 4 nodes (ES / PT / FR / EU), 3 reservoir states (ES, FR, EU); PT turbines a
+# weekly inflow budget.  37 scenarios = EDF climate years 1982-2018 (ES/PT),
+# each paired with an EMPIRE weather year (FR/EU).
+# Values shared with the market chain (start date, N-1 factor, output files,
+# availability, gas cost, CHP) are in config/run.toml → [shared].
+#
+#   julia --project=. midterm_sddp4.jl          train + export
+#   julia --project=. midterm_sddp4.jl resim    reload cuts, write diagnostics
+#   julia --project=. midterm_sddp4.jl cont     continue training from saved cuts
+# ============================================================
+
+[sddp]
+# Number of weekly stages.  Integer ≥ 1; 78 = 1.5 years (2 Jul 2024 → 30 Dec
+# 2025), so the market year (stages 1-52) is clear of the end-of-horizon effect.
+n_stages    = 78
+
+# Within-week time step [h].  Integer that divides 24: 1, 2, 3, 4, 6, 8, 12, 24.
+block_hours = 2
+
+# SDDP training iterations.  Integer ≥ 1.  60 left a 1.3-3.7 % gap between the
+# lower bound and the simulated cost; 200 brings it to ~0.1 %.
+iterations  = 200
+
+# Value of lost load [EUR/MWh].  Number > every thermal cost and > vmin_penalty.
+voll        = 3000.0
+
+# LP solver.  "gurobi" (needs a licence on the machine) | "highs" (free, slower).
+solver      = "gurobi"
+
+# EDF climate year whose simulated path is exported as the volume trajectory.
+# Integer in 1982-2018.
+sim_year    = 1982
+
+# Random seed for forward-pass sampling.  Integer.
+seed        = 1234
+
+# ── End-of-horizon reservoir target ─────────────────────────────────────────
+# The last stage must reach end_fill × (initial volume) or pay end_penalty per
+# missing MWh (soft, so a dry last week stays feasible).
+# end_fill    — fraction of the initial volume, number ≥ 0 (1.0 = back to the start)
+# end_penalty — terminal water value [EUR/MWh], number ≥ 0; 0 = no target
+#               (reservoirs are drained by the last stage).  150 sits above
+#               mid-merit CCGT and far below voll.
+end_fill    = 1.0
+end_penalty = 150.0
+
+# Reservoir release the market chain's daily hydro budget is built from.
+#   "mean"     — mean over one simulated trajectory per climate year (all 37,
+#                equal weight) = the expected release (decision 2026-12-14)
+#   "sim_year" — the single sim_year trajectory only
+turbine_basis = "mean"
+
+# Spanish seasonal-inflow dataset (the sources differ in level and seasonality):
+#             Jun   Jul   Aug   Sep  |  Jun-Sep   annual
+#   edf       5.3%  3.0%  1.5%  2.2% |   12.0%    27.08 TWh/yr
+#   empire    7.4%  7.8%  5.0%  5.3% |   25.5%    21.86 TWh/yr
+#   "edf"           — SS_SeasonalStorage Inflows × EDF weekly coefficient
+#                     (near-dry summer: no summer release at all)
+#   "empire"        — Data/ts/EMPIRE/hydroseasonal.csv (18 ES NUTS3 columns), as-is
+#   "empire_scaled" — EMPIRE seasonality rescaled to the SS_SeasonalStorage
+#                     annual total
+es_inflow_source = "empire_scaled"
+
+# Gas cost of the Iberian fleet in the 2024 system (scenario runs use EMPIRE).
+#   "config" — flat [shared.gas_cost] figures (ES/PT CCGT 78, OCGT 105)
+#   "mibgas" — weekly mean of the observed MIBGAS + EUA cost ([shared.gas_srmc]),
+#              82.6-128.8 EUR/MWh over the horizon.  Deterministic path: the
+#              policy has perfect foresight of the 2024-25 gas market.
+# FR/EU keep [shared.gas_cost] (they buy on TTF).  CHP blocks are excluded.
+gas_price_source = "mibgas"
+
+# Spanish cogeneration block of the SCENARIO fleet (EMPIRE has no CHP class).
+# Kept at the values used so far; the market chain uses [shared.chp] instead.
+# scenario_cogeneration_mw   — capacity [MW], ≥ 0
+# scenario_cogeneration_cost — cost [EUR/MWh], ≥ 0
+scenario_cogeneration_mw   = 2400.0
+scenario_cogeneration_cost = 50.0
+
+[sddp.reservoir]
+# Seasonal reservoirs.  ES size comes from Data/smspp_in/SS_SeasonalStorage.csv.
+# vmax_twh — capacity [TWh], number > 0: FR ≈ French lakes; EU ≈ Norway 87 +
+#            Sweden 34 + Alps/Italy 24
+vmax_twh = { FR = 3.6, EU = 145.0 }
+# fill0 — fraction full at the start, number in [0, 1].  Sources:
+#         docs/data_reservoir_initial_fill.md.  ES = REE reserve on 30 Jun 2024
+#         (72.4 %); FR = 81 %; EU has no observation (65 %).  Without an ES entry
+#         the SS_SeasonalStorage InitialVolume (30 %) is used.
+#         The end-of-horizon target moves with it (end_fill × v0).
+fill0    = { ES = 0.724, FR = 0.81, EU = 0.65 }
+# Soft minimum volume: below vmin_frac × vmax each stage pays vmin_penalty per
+# MWh of shortfall.
+# vmin_frac    — fraction of vmax per reservoir, number in [0, 1)
+# vmin_penalty — [EUR/MWh] per weekly stage; must exceed every thermal cost and
+#                stay below voll; 0 = no floor
+vmin_frac    = { ES = 0.20, FR = 0.20, EU = 0.20 }
+vmin_penalty = 1000.0
