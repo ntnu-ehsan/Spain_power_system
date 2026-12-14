@@ -812,6 +812,7 @@ if "export" in ARGS
     println("Export-only: reloaded results/midterm4_cuts$(SCEN_SUFFIX).json, skipping training")
 else
     SDDP.train(model; iteration_limit = ITERATIONS,
+               log_every_iteration = true,   # one line per iteration, not throttled by time
                log_file = joinpath(@__DIR__, "results", "midterm4_sddp$(SCEN_SUFFIX).log"))
     lb = SDDP.calculate_bound(model)
     @printf "Training done: %d iterations, lower bound %.4e EUR\n" ITERATIONS lb
