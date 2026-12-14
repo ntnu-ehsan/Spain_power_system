@@ -32,7 +32,7 @@
 #   ["sddp", "market"] — train the SDDP, then run the market chain on its cuts
 #   ["sddp"]           — SDDP only (writes cuts / volume / turbine / exchange)
 #   ["market"]         — market chain only, on SDDP outputs already on disk
-phases = ["sddp", "market"]
+phases = ["sddp"]
 
 # Scenario = file name in config/scenarios/ (without .toml).
 #   "2024"            — the real 2024 system (no EMPIRE data, no file suffix)
