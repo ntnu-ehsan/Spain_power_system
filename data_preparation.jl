@@ -219,6 +219,13 @@ function prepare_network(total_load_mw::Float64 = TOTAL_LOAD_MW,
                          # the whole 2 900 MW runs flat whenever coal is in
                          # merit, which a daily gas price makes happen.
                          coal_availability::Float64 = 1.0,
+                         # 2035 scenarios: (fuel, technology) ⇒ availability of
+                         # the dispatchable fleet, EMPIRE's own factors (the
+                         # same ones the mid-term SDDP uses).  Where a unit's
+                         # pair is listed it replaces nuclear_/coal_availability;
+                         # unlisted units (VRE, hydro, CHP blocks) are untouched.
+                         # `nothing` (2024 run) keeps the per-fuel factors above.
+                         tech_availability::Union{Nothing,Dict{Tuple{String,String},Float64}} = nothing,
                          voltage_band::Float64       = 0.05,
                          line_rating_factor::Float64 = 0.70,
                          reactors_enabled::Bool      = true,
@@ -542,6 +549,9 @@ function prepare_network(total_load_mw::Float64 = TOTAL_LOAD_MW,
             min(cap_mw, solar_avail_mw * cap_mw / total_solar_mw) / BASEMVA
         elseif row.primary_fuel == "Wind" && isfinite(wind_avail_mw) && total_wind_mw > 0
             min(cap_mw, wind_avail_mw * cap_mw / total_wind_mw) / BASEMVA
+        elseif tech_availability !== nothing &&
+               haskey(tech_availability, (String(row.primary_fuel), String(row.technology)))
+            cap_mw * tech_availability[(String(row.primary_fuel), String(row.technology))] / BASEMVA
         elseif String(row.primary_fuel) == "Nuclear"
             cap_mw * nuclear_availability / BASEMVA
         elseif String(row.primary_fuel) == "Coal"

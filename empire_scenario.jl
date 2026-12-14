@@ -135,6 +135,29 @@ function envis_co2_price(path::AbstractString, model::AbstractString,
     return only(unique(hit))
 end
 
+# Availability of the scenario fleet, shared by the mid-term SDDP and the
+# market chain's foreign zones so both derate the same capacity:
+#   [scenario].availability = "empire" (default) → EMPIRE's own factors
+#                             "config"           → [midterm4.availability]
+# Unlisted techs default to 1.0.
+function config_availability(cfg)
+    af_cfg = get(get(cfg, "midterm4", Dict()), "availability", Dict())
+    af  = Dict(String(k) => Float64(v) for (k, v) in af_cfg if !(v isa AbstractDict))
+    afz = Dict(String(z) => Dict(String(k) => Float64(v) for (k, v) in d)
+               for (z, d) in af_cfg if d isa AbstractDict)
+    return (z, t) -> get(get(afz, z, af), empire_avail_key(t),
+                         get(af, empire_avail_key(t), 1.0))
+end
+
+function scenario_availability(cfg, emp)
+    src = lowercase(String(get(get(cfg, "scenario", Dict()), "availability", "empire")))
+    src in ("empire", "config") ||
+        error("config.toml: [scenario].availability must be \"empire\" or \"config\", got \"$src\"")
+    src == "config" && return config_availability(cfg)
+    return (z, t) -> get(emp.avail, String(t),
+                         get(emp.avail, empire_avail_key(t), 1.0))
+end
+
 # ── main loader ──────────────────────────────────────────────
 """
     load_empire_scenario(cfg; data_dir) -> NamedTuple
@@ -170,19 +193,26 @@ function load_empire_scenario(cfg; data_dir = joinpath(@__DIR__, "Data"))
     # CO2 cost; the adder prices the (remaining) emissions at the cap's shadow
     # price for this scenario/region/year (see envis_co2_price above).
     #
-    #   adder = 3.6 · content · price          [EUR/MWh_el]
+    #   adder = 3.6 · content_el · price        [EUR/MWh_el]
+    #   content_el = content                    (file is tCO2/GJ_ELECTRICITY)
+    #              = content / η(g, period)     (file is tCO2/GJ_FUEL)
     #
-    # NOT (3.6/η)·content·price.  Generator_CO2Content.tab is tCO2 per GJ of
-    # ELECTRICITY — the efficiency is already divided in.  Multiplying the
-    # column back by η returns the textbook FUEL emission factor for every row
-    # (gas 0.0545, coal 0.0913, lignite 0.1077, oil 0.0740 tCO2/GJ_fuel), which
-    # is how we know.  Dividing again inflated the adder and, because coal's η
-    # (0.435) is well below CCGT's (0.570), inflated coal ~1.3x more than gas:
-    # the coal/CCGT crossover moved from 33.8 to 12.3 EUR/t in NECPEssentials.
-    # The bug was invisible while the price was 0.  Same convention as
-    # fuel_prices.jl, so the 2024 and scenario paths now price carbon alike.
+    # The Data/2035 runs do NOT share one convention:
+    #   GoRES, REPowerEU++     — tCO2/GJ_el, η already divided in (GasCCGT
+    #                            0.0974, GasOCGT 0.1281, Coal 0.2160).
+    #   Trinity, NECPEssentials — tCO2/GJ_fuel since commit 2bf1f2d (GasCCGT =
+    #                            GasOCGT = 0.0558, Coal 0.0939, Lignite 0.1108:
+    #                            textbook fuel factors).
+    # Applying the per-GJ_el formula to a per-GJ_fuel file understates the
+    # adder by the factor η (CCGT −43 %, coal/lignite −57 %), which in Trinity
+    # put coal (40.5) and lignite (39.3) BELOW CCGT (52.5 EUR/MWh).
+    # [scenario].co2_content_basis selects the convention: "electric" (default,
+    # the pre-existing behaviour), "fuel", or "auto"
+    # — per-fuel factors are a property of the fuel, so
+    # equal GasCCGT and GasOCGT content (same fuel, different η) means "fuel".
     df_mc  = CSV.read(joinpath(dir, "Output", "marginal_costs.csv"), DataFrame)
-    df_cnt = read_in_tab(dir, "Generator_CO2Content.tab";  ncol = 2)  # (gen, tCO2/GJ_el)
+    df_cnt = read_in_tab(dir, "Generator_CO2Content.tab";  ncol = 2)  # (gen, tCO2/GJ)
+    df_eta = read_in_tab(dir, "Generator_Efficiency.tab";  ncol = 3)  # (gen, period, η)
 
     co2_file = String(get(scfg, "co2_price_file",
                           "Data/EU-EnVis-2060_Annual_Regional_CO2_Prices_v1.2.0.csv"))
@@ -217,11 +247,25 @@ function load_empire_scenario(cfg; data_dir = joinpath(@__DIR__, "Data"))
     #                     and all.
     neg_credit = Bool(get(scfg, "negative_co2_credit", false))
     co2 = Dict(empire_tech(String(r[1])) => Float64(r[2]) for r in eachrow(df_cnt))
+    eta = Dict(empire_tech(String(r[1])) => Float64(r[3]) for r in eachrow(df_eta)
+               if round(Int, r[2]) == period)
+    co2_basis = lowercase(String(get(scfg, "co2_content_basis", "electric")))
+    co2_basis in ("auto", "fuel", "electric") ||
+        error("[scenario].co2_content_basis must be \"auto\", \"fuel\" or \"electric\"")
+    if co2_basis == "auto"
+        (haskey(co2, "Gas CCGT") && haskey(co2, "Gas OCGT")) ||
+            error("$dir: cannot auto-detect the CO2-content basis (no Gas CCGT/OCGT " *
+                  "rows); set [scenario].co2_content_basis")
+        co2_basis = isapprox(co2["Gas CCGT"], co2["Gas OCGT"]; rtol = 1e-6) ? "fuel" : "electric"
+    end
+    content_el(t) = co2_basis == "electric" ? co2[t] :
+        haskey(eta, t) && eta[t] > 0 ? co2[t] / eta[t] :
+        error("$dir: no period-$period efficiency for $t (needed for per-fuel CO2 content)")
     costs = Dict{String,Float64}()
     for r in eachrow(df_mc)
         Int(r.Period) == period || continue
         t = empire_tech(String(r.Generator))
-        adder = get(co2, t, 0.0) == 0.0 ? 0.0 : 3.6 * co2[t] * co2_price
+        adder = get(co2, t, 0.0) == 0.0 ? 0.0 : 3.6 * content_el(t) * co2_price
         neg_credit || (adder = max(adder, 0.0))
         costs[t] = Float64(r.MarginalCost_EurperMWh) + adder
     end
@@ -294,8 +338,22 @@ function load_empire_scenario(cfg; data_dir = joinpath(@__DIR__, "Data"))
     es24  = only(Float64(r.value) for r in eachrow(df_zv) if String(r.Zone) == "ES")
     load_scale_es = demand["ES"] / es24
 
+    # ── availability (Generator_GeneratorTypeAvailability.tab) ─
+    # The mean derating (maintenance + forced outage) EMPIRE sized the fleet
+    # with: thermal 0.8, nuclear 0.837, bio 0.9, geo 0.9, waste 0.95.  Only the
+    # dispatchable classes are kept.  Hydro regulated (0.33) is deliberately
+    # NOT used: in the SDDP reservoir hydro is limited by inflow and storage,
+    # so an extra capacity derating would count the energy limit twice.  VRE and
+    # run-of-river are 0 in the file because they come from hourly profiles.
+    df_av = read_in_tab(dir, "Generator_GeneratorTypeAvailability.tab"; ncol = 2)
+    avail = Dict{String,Float64}()
+    for r in eachrow(df_av)
+        t = empire_tech(String(r[1]))
+        t in EMPIRE_THERMAL_TECHS && (avail[t] = Float64(r[2]))
+    end
+
     return (label = label, period = period, co2_price = Float64(co2_price),
-            co2_src = co2_src,
+            co2_src = co2_src, co2_basis = co2_basis, avail = avail,
             caps = caps, caps_nuts = caps_nuts, costs = costs, demand = demand,
             ntc = ntc, storage = storage, growth = growth,
             load_scale_es = load_scale_es)

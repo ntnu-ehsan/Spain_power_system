@@ -7,7 +7,9 @@
 # SDDP uses (midterm_sddp4.jl) — coupled to ES and to each other by
 # NTC-bounded flow variables on the PT–ES–FR–EU chain:
 #
-#   thermal    : EMPIRE installed capacity × [midterm4.availability] derating,
+#   thermal    : EMPIRE installed capacity × EMPIRE availability (as the SDDP;
+#                scenario_availability — [scenario].availability = "config"
+#                reverts to [midterm4.availability]),
 #                EMPIRE marginal cost (CO2 adder included) — emp.caps/emp.costs
 #   VRE + ROR  : zero-cost, hourly availability = ScenarioData CF of the
 #                sampled week × EMPIRE installed capacity (foreign_week_series)
@@ -30,15 +32,8 @@ const F4_ZONES     = ("FR", "PT", "EU")
 const F4_VOLL      = 3000.0          # foreign unserved-energy cost [EUR/MWh]
 const F4_WAVE_CF   = 0.25            # constant CF for the small Wave class
 
-# Availability lookup from [midterm4.availability] (+ per-zone overrides),
-# the same derating the mid-term SDDP applies to thermal capacity.
-function foreign_availability(cfg)
-    af_cfg = get(get(cfg, "midterm4", Dict()), "availability", Dict())
-    af  = Dict(String(k) => Float64(v) for (k, v) in af_cfg if !(v isa AbstractDict))
-    afz = Dict(String(z) => Dict(String(k) => Float64(v) for (k, v) in d)
-               for (z, d) in af_cfg if d isa AbstractDict)
-    return (z, t) -> get(get(afz, z, af), empire_avail_key(t), get(af, empire_avail_key(t), 1.0))
-end
+# Thermal availability: scenario_availability (empire_scenario.jl), the same
+# derating the mid-term SDDP applies — EMPIRE's own factors by default.
 
 # FR water value of the study day: −a_0 of the binding cut at V_ES (the cut
 # set already carries the a_0·V_FR fold in b, so the binding selection is the
@@ -64,7 +59,7 @@ provides the legacy symmetric static limit using `[weeks].xb_ntc_margin`.
 function foreign_day(cfg, emp, fws::Dict{String,DataFrame}, date_str::String, bv;
                      border_mw::Union{Dict{String,Float64},Nothing} = nothing,
                      ntc_override = nothing)
-    avail = foreign_availability(cfg)
+    avail = scenario_availability(cfg, emp)
     fr_wv = foreign_fr_water_value(bv.cuts, bv.v_es)
 
     load  = Dict{String,Vector{Float64}}()
@@ -113,7 +108,7 @@ function foreign_day(cfg, emp, fws::Dict{String,DataFrame}, date_str::String, bv
         ntc = (
             fr_min = fill(-fr, 24), fr_max = fill(fr, 24),
             pt_min = fill(-pt, 24), pt_max = fill(pt, 24),
-            eufr   = get(emp.ntc, ("EU", "FR"), 0.0) / BASEMVA,
+            eufr   = get(emp.ntc, ("EU", "FR"), 0.0) * lrf / BASEMVA,   # same N-1 factor as the SDDP
         )
     else
         hourly = [get(ntc_override, (date_str, h), nothing) for h in 0:23]
@@ -125,7 +120,7 @@ function foreign_day(cfg, emp, fws::Dict{String,DataFrame}, date_str::String, bv
             fr_max = [ x.fr_import_mw / BASEMVA for x in hourly],
             pt_min = [-x.pt_export_mw / BASEMVA for x in hourly],
             pt_max = [ x.pt_import_mw / BASEMVA for x in hourly],
-            eufr   = get(emp.ntc, ("EU", "FR"), 0.0) / BASEMVA,
+            eufr   = get(emp.ntc, ("EU", "FR"), 0.0) * lrf / BASEMVA,   # same N-1 factor as the SDDP
         )
     end
 

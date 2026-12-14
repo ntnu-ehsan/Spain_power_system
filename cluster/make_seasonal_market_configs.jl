@@ -30,7 +30,7 @@ for case in cases
     ntc = get!(weeks, "ntc", Dict{String,Any}())
     ntc["enabled"] = true
     ntc["reuse"] = true
-    ntc["reliability_margin"] = 0.70
+    ntc["reliability_margin"] = 1.0       # single N-1 factor = line_rating_factor (2026-12-14)
     ntc["only"] = false
     ntc["cache_file"] = "hourly_ntc.csv"
 
@@ -46,7 +46,7 @@ for case in cases
     rd["crossborder_split"] = "country_total"
     rd["extra_line_scale_file"] = case.reinforcement
 
-    cfg["network"]["line_rating_factor"] = 0.80
+    cfg["network"]["line_rating_factor"] = 0.70
     out = joinpath(@__DIR__, "config_market_$(case.scenario)_winter_summer.toml")
     open(out, "w") do io
         TOML.print(io, cfg)

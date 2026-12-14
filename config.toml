@@ -63,6 +63,18 @@ disaggregation = "nodal"
 #                      (set 0.0 to restore the old no-carbon behaviour)
 co2_price_file   = "Data/EU-EnVis-2060_Annual_Regional_CO2_Prices_v1.2.0.csv"
 co2_price_region = "ES"
+# Unit of Generator_CO2Content.tab, which differs between the EMPIRE runs:
+# Trinity/NECPEssentials carry tCO2/GJ_FUEL (adder = 3.6·content/η·price),
+# GoRES/REPowerEU++ tCO2/GJ_ELECTRICITY (adder = 3.6·content·price).
+# Default "electric" keeps the previous costs until the source is confirmed;
+# "auto" detects it (equal GasCCGT and GasOCGT content ⇒ per fuel).
+# co2_content_basis = "electric"   # "electric" | "fuel" | "auto"
+# Thermal availability of the scenario fleet in the mid-term SDDP and in the
+# market chain's foreign zones (FR/PT/EU).  "empire" (default) uses EMPIRE's own
+# Generator_GeneratorTypeAvailability.tab (thermal 0.8, nuclear 0.837, bio/geo
+# 0.9, waste 0.95; Hydro regulated 0.33 is NOT applied — reservoir hydro is
+# limited by inflow and storage instead).  "config" uses [midterm4.availability].
+# availability = "empire"          # "empire" | "config"
 
 # Negative-emission credit.  BioCCS has a NEGATIVE CO2 content (-0.1 tCO2/GJ_el),
 # so a positive carbon price gives it a negative marginal cost: -87 EUR/MWh in
@@ -690,6 +702,10 @@ volume_out  = "Data/Volume_Scen0_OUT_sddp4.csv"
 # The market chain integrates the ES column over each study day to get that
 # day's reservoir energy budget — see [bellman].turbine_file.
 turbine_out = "Data/TurbineSchedule_sddp4.csv"
+# Release the budget is built from: "mean" (default) = mean over one trajectory
+# per climate year (all scenarios, equal weight); "sim_year" = the single
+# sim_year trajectory only (the volume file above still uses sim_year).
+turbine_basis = "mean"
 
 # ── Spanish seasonal-inflow dataset ─────────────────────────────────────────
 # The two available sources disagree on both level and seasonality, and the
@@ -739,7 +755,18 @@ gas_price_source = "mibgas"
 # Seasonal reservoir sizes (public data): FR ≈ French lakes; EU ≈ Norway 87 +
 # Sweden 34 + Alps/Italy ≈ 24 TWh.  fill0 = fraction full at the July start.
 vmax_twh = { FR = 3.6, EU = 145.0 }   # ES comes from SS_SeasonalStorage.csv
-fill0    = { FR = 0.65, EU = 0.65 }
+# fill0: observed fill at the start (sources: docs/data_reservoir_initial_fill.md).
+# ES = REE hydro reserve on 30 Jun 2024 (72.4 %), replacing SS_SeasonalStorage's
+# InitialVolume (30 %); FR = 81 %; EU has no observation and stays at 65 %.
+# Note: the end-of-horizon target is end_fill × v0, so it moves with fill0.
+fill0    = { ES = 0.724, FR = 0.81, EU = 0.65 }
+# Soft minimum volume: below vmin_frac × vmax the policy pays vmin_penalty
+# EUR per MWh of shortfall per weekly stage.  The penalty sits above every
+# thermal cost and below voll, so the reservoir only dips under the floor
+# once all thermal capacity is used, and never in place of load shedding.
+# vmin_penalty = 0 disables the floor.
+vmin_frac    = { ES = 0.20, FR = 0.20, EU = 0.20 }
+vmin_penalty = 1000.0
 
 [midterm4.availability]
 # Mean availability (maintenance + forced outages) applied to thermal capacity.

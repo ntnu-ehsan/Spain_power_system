@@ -106,7 +106,7 @@ seed = 0
 xb_hurdle_eur_mwh = 0.5
 
     [weeks.ntc]
-    reliability_margin = 0.7
+    reliability_margin = 1.0
     reuse = true
     only = false
     enabled = true
@@ -179,7 +179,7 @@ gen_bus_vmax = 1.03
 voltage_band = 0.05
 gen_bus_voltage_control = true
 gen_bus_vmin = 0.98
-line_rating_factor = 0.8
+line_rating_factor = 0.7
 
 [id2]
 enabled = true

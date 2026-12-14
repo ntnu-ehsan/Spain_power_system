@@ -293,6 +293,23 @@ const COAL_AVAIL_BY_DATE = Dict{String,Float64}(
         get(get(cfg, "da", Dict()), "coal_availability_by_date", Dict{String,Any}()))
 coal_avail_for(date_str) = get(COAL_AVAIL_BY_DATE, String(date_str), COAL_AVAIL)
 
+# 2035 scenarios: the Spanish dispatchable fleet is derated with EMPIRE's own
+# availability (thermal 0.8, nuclear 0.837, bio 0.9, waste 0.95), the same
+# factors the mid-term SDDP and the foreign zones use (scenario_availability).
+# They replace the 2024-calibrated [da] nuclear/coal factors for every listed
+# (fuel, technology); hydro, VRE and the [chp] blocks are not derated.
+# [scenario].availability = "config" keeps the [da] factors.
+const TECH_AVAIL = if SCEN_ACTIVE &&
+        lowercase(String(get(cfg["scenario"], "availability", "empire"))) == "empire"
+    Dict{Tuple{String,String},Float64}(k => EMP.avail[t]
+        for (k, t) in EMPIRE_UNIT_TECH if haskey(EMP.avail, t))
+else
+    nothing
+end
+TECH_AVAIL === nothing ||
+    println("ES unit availability (EMPIRE): " * join(sort(unique(
+        ["$(t) $(EMP.avail[t])" for t in values(EMPIRE_UNIT_TECH) if haskey(EMP.avail, t)])), ", "))
+
 # Marginal-cost overrides for one study day.  Identical to COST_OVERRIDE except
 # under [costs.gas_srmc], where the two Gas technologies are repriced from that
 # day's MIBGAS quote and EUA settlement.  The [chp] gas block is deliberately
@@ -974,14 +991,18 @@ NTC_ONLY && !NTC_HOURLY_ENABLED &&
     error("config.toml: [weeks.ntc].only=true requires [weeks.ntc].enabled=true")
 NTC_HOURLY = Dict{Tuple{String,Int},Any}()
 if NTC_HOURLY_ENABLED && RUN_MARKET
-    ntc_reliability = Float64(get(NTC_CFG, "reliability_margin", 0.90))
+    # 1.0 = no margin on top of the N-1 derating: line_rating_factor is the only
+    # security factor (decision 2026-12-14).
+    ntc_reliability = Float64(get(NTC_CFG, "reliability_margin", 1.0))
     ntc_reuse = get(NTC_CFG, "reuse", true)
     ntc_cache = joinpath(RESULTS, String(get(NTC_CFG, "cache_file", "hourly_ntc.csv")))
+    # Commercial cap = N-1 factor × the smaller of the EMPIRE capacity and the
+    # physical border nameplate.  The mid-term SDDP uses EMPIRE × the same
+    # factor, so the two models share one commercial capacity whenever the
+    # physical border is at least the EMPIRE capacity.
     commercial_caps = Dict(
-        "FR" => min(get(EMP.ntc, ("ES", "FR"), 0.0),
-                    BORDER_MW["FR"] * LINE_RATING_FACTOR),
-        "PT" => min(get(EMP.ntc, ("PT", "ES"), 0.0),
-                    BORDER_MW["PT"] * LINE_RATING_FACTOR),
+        "FR" => LINE_RATING_FACTOR * min(get(EMP.ntc, ("ES", "FR"), 0.0), BORDER_MW["FR"]),
+        "PT" => LINE_RATING_FACTOR * min(get(EMP.ntc, ("PT", "ES"), 0.0), BORDER_MW["PT"]),
     )
     zero_xb = Dict(bus => 0.0 for bus in keys(XB_BUS_CAPS))
     function ntc_network_builder(ts)
@@ -993,6 +1014,7 @@ if NTC_HOURLY_ENABLED && RUN_MARKET
                         nuclear_min_frac = NUCLEAR_MIN_FRAC,
                         nuclear_availability = nuclear_avail_for(ts.date),
                         coal_availability = coal_avail_for(ts.date),
+                        tech_availability = TECH_AVAIL,
                         chp_blocks = chp_blocks_for(ts.date),
                         chp_siting_buses = CHP_SITING_BUSES,
                         voltage_band = VOLTAGE_BAND,
@@ -1149,6 +1171,7 @@ function build_da_nets(date_str, day_ts; nuclear_sched = nothing)
                      nuclear_min_frac = NUCLEAR_MIN_FRAC,
                      nuclear_availability = nuclear_avail_for(date_str),
                      coal_availability = coal_avail_for(date_str),
+                     tech_availability = TECH_AVAIL,
                      ramp_limits = RAMP_LIMITS,
                      chp_blocks = chp_blocks_for(date_str),
                      chp_siting_buses = CHP_SITING_BUSES,
@@ -1727,6 +1750,7 @@ if RD_WATER_VALUE == "constant"
                               frozen_fuels = RD_FROZEN_FUELS,
                               nuclear_availability = nuclear_avail_for(date_str),
                               coal_availability = coal_avail_for(date_str),
+                              tech_availability = TECH_AVAIL,
                               chp_blocks = chp_blocks_for(date_str),
                               chp_siting_buses = CHP_SITING_BUSES,
                               voltage_band = VOLTAGE_BAND,
@@ -1801,6 +1825,7 @@ elseif RD_WATER_VALUE == "piecewise"
                                 frozen_fuels = RD_FROZEN_FUELS,
                                 nuclear_availability = nuclear_avail_for(date_str),
                                 coal_availability = coal_avail_for(date_str),
+                                tech_availability = TECH_AVAIL,
                                 chp_blocks = chp_blocks_for(date_str),
                                 chp_siting_buses = CHP_SITING_BUSES,
                                 voltage_band = VOLTAGE_BAND,

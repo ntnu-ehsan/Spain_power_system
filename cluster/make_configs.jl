@@ -53,6 +53,13 @@ for scen in SCENARIOS
     # run_opf.jl errors out if both are on, so the two must move together.
     weeks_on && (cfg["crossborder"]["enabled"] = false)
 
+    # One security factor for every 2035 model: line_rating_factor = 0.70 is the
+    # N-1 derating of branches and borders in the market chain AND of the
+    # cross-zone NTCs in midterm_sddp4.jl.  No extra NTC reliability margin on
+    # top (decision 2026-12-14; previously 0.80 × 0.70).
+    cfg["network"]["line_rating_factor"] = 0.70
+    get!(cfg["weeks"], "ntc", Dict{String,Any}())["reliability_margin"] = 1.0
+
     rd = cfg["redispatch"]
     rd["from_saved"] = ""                      # full chain, not a redispatch-only replay
     rd["extra_line_scale_file"] = get(REINFORCEMENT, scen, "")

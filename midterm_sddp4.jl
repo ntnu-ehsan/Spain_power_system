@@ -29,6 +29,10 @@
 #     end_penalty EUR/MWh) so the policy does not empty the reservoirs
 #     into the horizon end; without it the zero terminal value function
 #     makes water free after stage 78 and it is all spent.
+#   • Soft minimum volume: every stage pays vmin_penalty per MWh the
+#     end-of-week volume is below vmin_frac × vmax ([midterm4.reservoir]),
+#     so the policy no longer drains ES/FR to zero in late winter.
+#   • Initial fill from observed data (fill0; ES = REE 30 Jun 2024).
 #   • 3 reservoir states ES / FR / EU (ES size from SS_SeasonalStorage,
 #     FR/EU from [midterm4.reservoir]); PT's small reservoir turbines a
 #     weekly inflow budget (no state).  Pumped storage cycles within
@@ -84,12 +88,28 @@ const VOLL        = Float64(mcfg["voll"])
 # value → reservoirs drained by stage N_STAGES).
 const END_FILL    = Float64(get(mcfg, "end_fill", 1.0))
 const END_PENALTY = Float64(get(mcfg, "end_penalty", 150.0))
+# Soft minimum reservoir volume: each stage pays VMIN_PENALTY per MWh the
+# end-of-week volume sits below vmin_frac × vmax.  VMIN_PENALTY = 0 disables it.
+const VMIN_FRAC    = Dict(String(k) => Float64(v)
+                          for (k, v) in get(mcfg["reservoir"], "vmin_frac", Dict()))
+const VMIN_PENALTY = Float64(get(mcfg["reservoir"], "vmin_penalty", 0.0))
 const SOLVER      = lowercase(String(mcfg["solver"]))
 const SIM_YEAR    = Int(mcfg["sim_year"])
 const CUTS_OUT    = joinpath(@__DIR__, empire_suffixed(mcfg["cuts_out"], cfg))
 const VOLUME_OUT  = joinpath(@__DIR__, empire_suffixed(mcfg["volume_out"], cfg))
 const TURBINE_OUT = joinpath(@__DIR__, empire_suffixed(
     get(mcfg, "turbine_out", "Data/TurbineSchedule_sddp4.csv"), cfg))
+# Which simulated release the turbine schedule (→ the market chain's daily
+# reservoir budget) is taken from:
+#   "mean"     (default) — mean over one trajectory per climate year (all 37
+#                          scenarios, equal weights), i.e. the expected release;
+#   "sim_year"           — the single sim_year trajectory (pre-2026-12 behaviour).
+# One path is a single weather realisation: in NECPEssentials the 1982 path
+# releases ~0 GWh from late April to early July, which zeroed the June-week DA
+# budget whatever weather the market week itself used.
+const TURBINE_BASIS = lowercase(String(get(mcfg, "turbine_basis", "mean")))
+TURBINE_BASIS in ("mean", "sim_year") ||
+    error("config.toml: [midterm4].turbine_basis must be \"mean\" or \"sim_year\"")
 # Hourly ES-FR / ES-PT net position of the simulated policy (import into ES
 # positive).  Consumed by the market chain only when [crossborder].source =
 # "sddp"; written unconditionally so the two exchange sources can be compared.
@@ -355,9 +375,13 @@ sts = vcat(iberia_sts, eur_sts)
 # ── seasonal reservoirs (states) ─────────────────────────────
 vmax_twh = Dict(String(k) => Float64(v) for (k, v) in mcfg["reservoir"]["vmax_twh"])
 fill0    = Dict(String(k) => Float64(v) for (k, v) in mcfg["reservoir"]["fill0"])
+# ES initial volume: [midterm4.reservoir].fill0.ES (observed REE fill) when set,
+# else the SS_SeasonalStorage InitialVolume
+es_v0() = haskey(fill0, "ES") ? fill0["ES"] * Float64(ss_es.MaxVolume) :
+                                Float64(ss_es.InitialVolume)
 reservoirs = Dict(
     "ES" => (pmax = Float64(ss_es.MaxPower) * ss_es.NumberUnits,
-             vmax = Float64(ss_es.MaxVolume), v0 = Float64(ss_es.InitialVolume),
+             vmax = Float64(ss_es.MaxVolume), v0 = es_v0(),
              inflow_yr = Float64(ss_es.Inflows)),
     "FR" => (pmax = caps["FR"]["Hydro regulated"], vmax = vmax_twh["FR"] * 1e6,
              v0 = fill0["FR"] * vmax_twh["FR"] * 1e6, inflow_yr = NaN),
@@ -371,7 +395,8 @@ reservoirs = Dict(
 # volumes / initial fills / inflows, and the ES CHP block.
 if SCEN_ACTIVE
     println("Scenario $(EMP.label): EMPIRE period $(EMP.period), CO2 " *
-            "$(round(EMP.co2_price; digits = 1)) EUR/t ($(EMP.co2_src)) — " *
+            "$(round(EMP.co2_price; digits = 1)) EUR/t ($(EMP.co2_src), " *
+            "content per GJ_$(EMP.co2_basis == "fuel" ? "fuel ÷ η" : "el")) — " *
             "overriding 2024 system")
 
     # zone × tech capacities (model tech names) for FR/PT/EU lookups below
@@ -379,11 +404,14 @@ if SCEN_ACTIVE
         caps[z] = copy(EMP.caps[z])
     end
 
-    # thermal fleet: EMPIRE capacities × [midterm4.availability], EMPIRE costs
-    # (marginal_costs + CO2 adder); ES cogeneration kept as in 2024 (EMPIRE has
-    # no CHP class — near-baseload heat-driven output with heat-credited cost).
+    # thermal fleet: EMPIRE capacities × EMPIRE availability (scenario_availability;
+    # [scenario].availability = "config" reverts to [midterm4.availability]),
+    # EMPIRE costs (marginal_costs + CO2 adder); ES cogeneration kept as in 2024
+    # (EMPIRE has no CHP class — near-baseload heat-driven output with
+    # heat-credited cost).
+    scen_avail = scenario_availability(cfg, EMP)
     therm = [(zone = z, tech = t,
-              pmax = EMP.caps[z][t] * avail(z, empire_avail_key(t)),
+              pmax = EMP.caps[z][t] * scen_avail(z, t),
               cost = EMP.costs[t], src = "EMPIRE $(EMP.label)")
              for z in ZONES for t in EMPIRE_THERMAL_TECHS
              if get(EMP.caps[z], t, 0.0) > 0.0]
@@ -407,15 +435,21 @@ if SCEN_ACTIVE
     # inflows unchanged (reservoir stock barely changes by 2035)
     reservoirs = Dict(
         "ES" => (pmax = EMP.caps["ES"]["Hydro regulated"],
-                 vmax = Float64(ss_es.MaxVolume), v0 = Float64(ss_es.InitialVolume),
+                 vmax = Float64(ss_es.MaxVolume), v0 = es_v0(),
                  inflow_yr = Float64(ss_es.Inflows)),
         "FR" => (pmax = EMP.caps["FR"]["Hydro regulated"], vmax = vmax_twh["FR"] * 1e6,
                  v0 = fill0["FR"] * vmax_twh["FR"] * 1e6, inflow_yr = NaN),
         "EU" => (pmax = EMP.caps["EU"]["Hydro regulated"], vmax = vmax_twh["EU"] * 1e6,
                  v0 = fill0["EU"] * vmax_twh["EU"] * 1e6, inflow_yr = NaN))
 
-    # cross-zone NTCs at the EMPIRE period (2024 line orientation preserved)
-    lines = [(from = f, to = t, fmax = c) for ((f, t), c) in sort(collect(EMP.ntc))]
+    # cross-zone NTCs at the EMPIRE period (2024 line orientation preserved),
+    # derated by [network].line_rating_factor — the single N-1 factor, the same
+    # one the market chain applies to its borders and branches (run_opf.jl,
+    # foreign_zones.jl), so both models see the same commercial capacity.
+    lrf_xb = Float64(get(get(cfg, "network", Dict()), "line_rating_factor", 0.70))
+    lines = [(from = f, to = t, fmax = c * lrf_xb) for ((f, t), c) in sort(collect(EMP.ntc))]
+    @printf "  NTC × line_rating_factor %.2f: %s\n" lrf_xb join(
+        ["$(l.from)–$(l.to) $(round(Int, l.fmax)) MW" for l in lines], ", ")
 
     # short-term storage: EMPIRE pumped hydro + Li-Ion BESS (week-neutral)
     sts = vcat(
@@ -561,6 +595,16 @@ println(END_PENALTY > 0 ?
     @sprintf("  end-of-horizon target: %.0f%% of the initial volume, penalty %.0f EUR/MWh",
              100 * END_FILL, END_PENALTY) :
     "  end-of-horizon target: none (zero terminal value → reservoirs drained)")
+if VMIN_PENALTY > 0
+    println("  minimum volume (soft): " *
+            join(["$r $(round(Int, 100 * get(VMIN_FRAC, r, 0.0)))%" for r in RZ], ", ") *
+            @sprintf(" of vmax, penalty %.0f EUR/MWh per week", VMIN_PENALTY))
+    let cmax = maximum(therm_cost(i, t) for i in 1:length(therm), t in 1:N_STAGES)
+        VMIN_PENALTY > cmax || @warn "vmin_penalty $(VMIN_PENALTY) ≤ dearest thermal " *
+            "cost $(round(cmax; digits = 1)) EUR/MWh — the floor will be traded for fuel"
+    end
+end
+@printf "  initial fill: %s\n" join(["$r $(round(100 * reservoirs[r].v0 / reservoirs[r].vmax; digits = 1))%" for r in RZ], ", ")
 
 # ── ES seasonal inflow: which dataset ────────────────────────
 # The two sources disagree on BOTH level and seasonality, and the seasonality
@@ -670,6 +714,15 @@ model = SDDP.LinearPolicyGraph(;
         sum(therm_cost(i, t) * gth[i, b] for i in 1:length(therm), b in 1:NB)
       + VOLL * sum(shed))
 
+    # Soft minimum volume on the end-of-week state: a dry spell stays feasible,
+    # but drawing below the floor costs more than any thermal unit.
+    if VMIN_PENALTY > 0
+        @variable(sp, vlow[r in RZ] >= 0)                          # shortfall [MWh]
+        @constraint(sp, [r in RZ],
+            vres[r].out + vlow[r] >= get(VMIN_FRAC, r, 0.0) * reservoirs[r].vmax)
+        cost += VMIN_PENALTY * sum(vlow[r] for r in RZ)
+    end
+
     # Soft end-of-horizon target: penalise only the shortfall, so a dry final
     # week stays feasible instead of forcing load shedding to refill.
     if t == N_STAGES && END_PENALTY > 0
@@ -700,8 +753,10 @@ if "resim" in ARGS
     bucket_of(i) = therm[i].cost <= 30 ? 1 : therm[i].cost <= 100 ? 2 : 3
     gth_bucket(sp, zi, u, b) = sum((JuMP.value(sp[:gth][i, b]) for i in 1:length(therm)
                                     if zidx[therm[i].zone] == zi && bucket_of(i) == u); init = 0.0)
+    # The stage cost is BLOCK_HOURS × (EUR/MWh × MW), so the balance dual is
+    # EUR per MW over a block; ÷ BLOCK_HOURS gives the EUR/MWh price.
     rec = Dict{Symbol,Function}(
-        :price => sp -> [JuMP.dual(sp[:bal][zi, b]) for zi in 1:4, b in 1:NB],
+        :price => sp -> [JuMP.dual(sp[:bal][zi, b]) / BLOCK_HOURS for zi in 1:4, b in 1:NB],
         :flow  => sp -> [JuMP.value(sp[:flow][l, b]) for l in 1:length(lines), b in 1:NB],
         :turb  => sp -> [JuMP.value(sp[:turb][r, b]) for r in RZ, b in 1:NB],
         :tpt   => sp -> [JuMP.value(sp[:turbpt][b]) for b in 1:NB],
@@ -857,24 +912,36 @@ println("Wrote volume trajectory (climate year $SIM_YEAR) → $VOLUME_OUT")
 
 # ── reservoir turbine schedule (hourly, MW) ──────────────────
 # Piecewise-constant within a block (a release rate, not a stock, so it is held
-# rather than interpolated).  The market chain integrates the 24 hours of a
-# study day into that day's reservoir energy budget.
+# rather than interpolated).  The market chain integrates it over the study
+# week (÷ 7) into the daily reservoir energy budget.  With turbine_basis =
+# "mean" every hour is the mean over one Historical trajectory per climate
+# year, so a week's budget is the expected weekly release of the policy.
+turb_paths = if TURBINE_BASIS == "mean"
+    turb_rec = Dict{Symbol,Function}(Symbol("turb", lowercase(r)) =>
+                                     recorders[Symbol("turb", lowercase(r))] for r in RZ)
+    [SDDP.simulate(model, 1, Symbol[];
+                   sampling_scheme = SDDP.Historical([(t, w) for t in 1:N_STAGES]),
+                   custom_recorders = turb_rec)[1] for w in 1:NSCEN]
+else
+    [sims[1]]
+end
 turb_cols = Dict("ES" => "Turbine_ES_MW", "FR" => "Turbine_FR_MW",
                  "EU" => "Turbine_EU_MW")
 tsched = DataFrame(Timestep = 0:nH)
 for r in RZ
     tsched[!, turb_cols[r]] = zeros(nH + 1)
 end
-for (t, stage) in enumerate(sims[1]), r in RZ
+np = length(turb_paths)
+for path in turb_paths, (t, stage) in enumerate(path), r in RZ
     p = stage[Symbol("turb", lowercase(r))]
     for b in 1:NB, j in 0:BLOCK_HOURS-1
         h = (t - 1) * 168 + (b - 1) * BLOCK_HOURS + j
-        tsched[h + 1, turb_cols[r]] = p[b]
+        tsched[h + 1, turb_cols[r]] += p[b] / np
     end
-    t == N_STAGES && (tsched[nH + 1, turb_cols[r]] = p[NB])
+    t == N_STAGES && (tsched[nH + 1, turb_cols[r]] += p[NB] / np)
 end
 CSV.write(TURBINE_OUT, tsched)
-@printf "Wrote turbine schedule → %s  (ES mean %.0f MW = %.1f GWh/day)\n" TURBINE_OUT mean(tsched.Turbine_ES_MW) (24 * mean(tsched.Turbine_ES_MW) / 1e3)
+@printf "Wrote turbine schedule (%s) → %s  (ES mean %.0f MW = %.1f GWh/day)\n" (TURBINE_BASIS == "mean" ? "mean of $np climate-year paths" : "climate year $SIM_YEAR") TURBINE_OUT mean(tsched.Turbine_ES_MW) (24 * mean(tsched.Turbine_ES_MW) / 1e3)
 
 # ── cross-border exchange schedule (hourly, MW, import into ES positive) ─────
 # Piecewise-constant within a block, like the turbine schedule.  Read by the
