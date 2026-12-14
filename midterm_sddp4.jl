@@ -81,6 +81,12 @@ const N_STAGES    = Int(mcfg["n_stages"])
 const BLOCK_HOURS = Int(mcfg["block_hours"])
 const NB          = div(168, BLOCK_HOURS)
 const ITERATIONS  = Int(mcfg["iterations"])
+# Early stop when the lower bound stalls: STALL_N consecutive iterations each
+# move it by at most STALL_TOL × |bound|.  STALL_N = 0 ⇒ ITERATIONS only.
+const STALL_N     = Int(get(mcfg, "stall_iterations", 0))
+const STALL_TOL   = Float64(get(mcfg, "stall_tol", 1e-5))
+STALL_N >= 0 && STALL_TOL >= 0 ||
+    error("config: [sddp].stall_iterations and stall_tol must be ≥ 0")
 const VOLL        = Float64(mcfg["voll"])
 # End-of-horizon reservoir target: the last stage must reach END_FILL × v0 or
 # pay END_PENALTY per missing MWh.  END_PENALTY = 0 disables it (zero terminal
@@ -799,6 +805,20 @@ if "resim" in ARGS
 end
 
 # ── train ────────────────────────────────────────────────────
+# Relative version of SDDP.BoundStalling (whose tolerance is absolute EUR):
+# met when each of the last `n` iterations changed the bound by ≤ rtol × |bound|.
+struct RelativeBoundStalling <: SDDP.AbstractStoppingRule
+    n::Int
+    rtol::Float64
+end
+SDDP.stopping_rule_status(::RelativeBoundStalling) = :bound_stalling
+function SDDP.convergence_test(::SDDP.PolicyGraph, log::Vector{SDDP.Log},
+                               r::RelativeBoundStalling)
+    length(log) < r.n + 1 && return false
+    tol = r.rtol * abs(log[end].bound)
+    return all(abs(log[end-i+1].bound - log[end-i].bound) <= tol for i in 1:r.n)
+end
+
 # `cont` arg: warm-start from the cuts of a previous (shorter) run, so long
 # trainings can be split into stages that each stay under ~30 min.
 if "cont" in ARGS && isfile(joinpath(@__DIR__, "results", "midterm4_cuts$(SCEN_SUFFIX).json"))
@@ -812,11 +832,16 @@ if "export" in ARGS
     SDDP.read_cuts_from_file(model, joinpath(@__DIR__, "results", "midterm4_cuts$(SCEN_SUFFIX).json"))
     println("Export-only: reloaded results/midterm4_cuts$(SCEN_SUFFIX).json, skipping training")
 else
-    SDDP.train(model; iteration_limit = ITERATIONS,
+    rules = SDDP.AbstractStoppingRule[SDDP.IterationLimit(ITERATIONS)]
+    STALL_N > 0 && push!(rules, RelativeBoundStalling(STALL_N, STALL_TOL))
+    @printf "Stopping rule  : %d iterations%s\n" ITERATIONS (STALL_N > 0 ?
+        @sprintf(", or earlier once %d consecutive iterations each move the bound by ≤ %.0e (relative)", STALL_N, STALL_TOL) : "")
+    SDDP.train(model; stopping_rules = rules,   # stops when ANY rule is met
                log_every_iteration = true,   # one line per iteration, not throttled by time
                log_file = joinpath(@__DIR__, "results", "midterm4_sddp$(SCEN_SUFFIX).log"))
     lb = SDDP.calculate_bound(model)
-    @printf "Training done: %d iterations, lower bound %.4e EUR\n" ITERATIONS lb
+    tr = model.most_recent_training_results
+    @printf "Training done: %d iterations (%s), lower bound %.4e EUR\n" length(tr.log) tr.status lb
 end
 
 # ── simulate (volume trajectories, also folds the EU slope) ──

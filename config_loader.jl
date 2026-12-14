@@ -219,8 +219,11 @@ function print_config_summary(cfg; io = stdout)
     @printf(io, "  scenario      : %s\n", get(cfg["scenario"], "label", "?"))
     @printf(io, "  N-1 factor    : %s%s\n", _getpath(cfg, "network.line_rating_factor"),
             src("shared.line_rating_factor"))
-    @printf(io, "  SDDP          : %s iterations, solver %s, end_penalty %s\n",
-            get(mt, "iterations", "?"), get(mt, "solver", "?"), get(mt, "end_penalty", "?"))
+    @printf(io, "  SDDP          : ≤ %s iterations (stall stop: %s), solver %s, end_penalty %s\n",
+            get(mt, "iterations", "?"),
+            get(mt, "stall_iterations", 0) > 0 ?
+                "$(mt["stall_iterations"]) it. within $(get(mt, "stall_tol", 1e-5))" : "off",
+            get(mt, "solver", "?"), get(mt, "end_penalty", "?"))
     @printf(io, "  initial fill  : %s\n",
             join(["$k $(f0[k])" for k in sort(collect(keys(f0)))], ", "))
     @printf(io, "  min volume    : %s, penalty %s\n",
