@@ -674,7 +674,7 @@ volume_out  = "Data/Volume_Scen0_OUT_sddp.csv"
 # Run with:  julia --project=. midterm_sddp4.jl   ("resim" arg → diagnostics)
 n_stages    = 78         # weekly stages → Timestep 0..77 in the cut file
 block_hours = 2          # within-week time step [h]; must divide 24
-iterations  = 60         # SDDP iterations per run (use "cont" arg to add more)
+iterations  = 200        # SDDP iterations per run (use "cont" arg to add more)
 voll        = 3000.0     # unserved-energy penalty [EUR/MWh]
 # ── End-of-horizon reservoir target ─────────────────────────────────────────
 # SDDP gives the last stage a zero value function, so water is worth nothing
