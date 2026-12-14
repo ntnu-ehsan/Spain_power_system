@@ -7,12 +7,12 @@ Everything here is a thin wrapper around the two model scripts —
 ## Which settings a scenario uses
 
 `config/scenarios/<label>.toml` lists what the scenario changes. The 2035
-scenarios include `config/scenarios/2035_common.toml`:
+scenarios include `config/scenarios/2035_common.toml`.  The N-1 factor is not a scenario setting:
+`[shared].line_rating_factor = 0.70` (with `[market.weeks.ntc].reliability_margin
+= 1.0`) applies to every scenario, 2024 included.
 
 | Setting | 2035 value | Why |
 | ------- | ---------- | --- |
-| `[shared].line_rating_factor` | `0.70` | the single N-1 factor, for branches, borders and the SDDP NTCs (decision 2026-12-14) |
-| `[market.weeks.ntc].reliability_margin` | `1.0` | no extra NTC margin on top of the N-1 factor |
 | `[sddp].end_penalty` | `0.0` | the terminal effect reaches back only to week ~74; the 52-week market window is clean without it |
 | `[market.weeks]` | 2 sampled weeks, `cluster/sample_weeks_market_summer_winter.csv` | one winter and one summer peak-demand week, identical across scenarios |
 | `[market.crossborder].enabled` | `false` | the 4-zone DA clears the exchange itself |
@@ -94,10 +94,10 @@ The runner generates its ignored per-run config on the cluster, writes to a
 separate directory such as
 `results/NECPEssentials_diag_dc2_intra10_inter1p5_xbcountry_total_hourlyntc0p7_da_rd/`,
 and then runs `derive_reinforcement.py`. The generated config uses DC
-redispatch, `diagnostic_output = true`, hourly coordinated NTC with a 0.70
+redispatch, `diagnostic_output = true`, hourly coordinated NTC with the configured
 reliability margin, and no manual reinforcement list. ID2, ID3, CID, and
 balancing are bypassed: the DA schedule and profiles feed redispatch directly.
-The 2024 base settings (0.8 rating derate) and EMPIRE's nodal corridor capacities remain
+The configured N-1 factor (0.70) and EMPIRE's nodal corridor capacities remain
 fixed. The multiplier applies only to Spanish
 branches whose endpoints are in the same NUTS3 region. The optional fourth
 argument gives Spanish inter-NUTS3 corridors (including `NEWES_*`) a bounded

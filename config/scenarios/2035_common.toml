@@ -3,11 +3,8 @@
 # ============================================================
 # Included by the 2035 scenario files (include = ["2035_common.toml"]).
 # Reproduces the reinforced winter-summer market runs (commit da9ff4b) with
-# the 2026-12-14 decisions: one N-1 factor 0.7, no extra NTC margin.
-
-[shared]
-# Single N-1 factor for branches, borders and SDDP NTCs (decision 2026-12-14).
-line_rating_factor = 0.70
+# the 2026-12-14 decisions (one N-1 factor 0.7 and no extra NTC margin, both
+# set once for all scenarios in run.toml / market.toml).
 
 [sddp]
 # No end-of-horizon target: over 78 weekly stages the terminal effect reaches
@@ -21,10 +18,6 @@ n_weeks    = 2
 contiguous = false
 resample   = false
 key_file   = "cluster/sample_weeks_market_summer_winter.csv"
-
-[market.weeks.ntc]
-# The N-1 factor already sits in line_rating_factor: no extra margin.
-reliability_margin = 1.0
 
 [market.crossborder]
 # Sampled weeks clear the exchange in the 4-zone DA.

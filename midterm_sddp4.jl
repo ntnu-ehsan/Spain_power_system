@@ -366,7 +366,14 @@ therm_cost(i::Int, t::Int) =
     (GAS_STAGE === nothing || GAS_KIND[i] === nothing) ? therm[i].cost :
     GAS_STAGE[GAS_KIND[i]][t]
 
+# [shared].line_rating_factor — the single N-1 factor the market chain applies
+# to its borders and branches (run_opf.jl, foreign_zones.jl).
+const LRF_XB = Float64(get(get(cfg, "network", Dict()), "line_rating_factor", 0.70))
 df_tr = CSV.read(joinpath(DATA_DIR, "Transmission.csv"), DataFrame)
+# The 2024 Transmission.csv values (ES–FR 2800, PT–ES 4200 MW) are already
+# COMMERCIAL NTCs, i.e. after the TSOs' own security margin, so the factor is
+# not applied to them again; the EMPIRE scenario capacities below are physical
+# transfer capacities and are derated.
 lines = [(from = node_of(String(r[1])), to = node_of(String(r.ToNode)),
           fmax = Float64(r.Capacity_MW)) for r in eachrow(df_tr)]
 
@@ -450,12 +457,9 @@ cost = Float64(get(mcfg, "scenario_cogeneration_cost", 50.0)),
                  v0 = fill0["EU"] * vmax_twh["EU"] * 1e6, inflow_yr = NaN))
 
     # cross-zone NTCs at the EMPIRE period (2024 line orientation preserved),
-    # derated by [network].line_rating_factor — the single N-1 factor, the same
-    # one the market chain applies to its borders and branches (run_opf.jl,
-    # foreign_zones.jl), so both models see the same commercial capacity.
-    lrf_xb = Float64(get(get(cfg, "network", Dict()), "line_rating_factor", 0.70))
-    lines = [(from = f, to = t, fmax = c * lrf_xb) for ((f, t), c) in sort(collect(EMP.ntc))]
-    @printf "  NTC × line_rating_factor %.2f: %s\n" lrf_xb join(
+    # derated by the same single N-1 factor (LRF_XB, defined with the 2024 lines).
+    lines = [(from = f, to = t, fmax = c * LRF_XB) for ((f, t), c) in sort(collect(EMP.ntc))]
+    @printf "  NTC × line_rating_factor %.2f: %s\n" LRF_XB join(
         ["$(l.from)–$(l.to) $(round(Int, l.fmax)) MW" for l in lines], ", ")
 
     # short-term storage: EMPIRE pumped hydro + Li-Ion BESS (week-neutral)

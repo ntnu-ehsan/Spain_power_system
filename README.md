@@ -68,8 +68,8 @@ imports and an optimised corrective-redispatch GSK for exports/transit,
 finds four asymmetric directional limits, and tests every joint ES–FR/ES–PT
 corner to prevent an individually valid pair of limits from admitting an
 undeliverable FR→ES→PT transit. Branches and borders carry one N-1 derating,
-`[shared].line_rating_factor` (0.7 for 2035, also applied to the SDDP NTCs);
-`[market.weeks.ntc].reliability_margin` (1.0 for 2035, i.e. none) is
+`[shared].line_rating_factor` (0.7 in every scenario, also applied to the SDDP NTCs);
+`[market.weeks.ntc].reliability_margin` (1.0, i.e. none) is
 then applied. The DA still receives only four scalar NTC bounds—no Spanish
 branch or PTDF constraint enters market clearing.
 

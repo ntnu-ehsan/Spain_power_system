@@ -56,7 +56,6 @@ w["key_file"]   = "Data/sample_weeks_diag_$(nwk)w.csv"
 ntc = get!(w, "ntc", Dict{String,Any}())
 ntc["enabled"] = true
 ntc["reuse"] = true
-ntc["reliability_margin"] = 0.70
 w["xb_ntc_margin"] = 1.0
 
 # [crossborder] carries fixed injections for the 2024 study days only; the
@@ -72,9 +71,9 @@ cfg["id3"]["enabled"] = false
 cfg["cid"]["enabled"] = false
 cfg["balancing"]["enabled"] = false
 
-# Keep the normal operating derate. run_opf.jl applies the separate multiplier
-# below only to same-NUTS3 Spanish branches.
-cfg["network"]["line_rating_factor"] = 0.80
+# The N-1 factor and NTC margin stay at the single configured values
+# ([shared].line_rating_factor, [market.weeks.ntc].reliability_margin); run_opf.jl
+# applies the separate multiplier below only to same-NUTS3 Spanish branches.
 cfg["network"]["voltage_band"] = 0.10
 
 rd = cfg["redispatch"]
@@ -92,9 +91,9 @@ rd["extra_line_scale_file"] = ""
 p = joinpath(@__DIR__, "config_diag_$(scen).toml")
 open(p, "w") do io; TOML.print(io, cfg); end
 println("wrote cluster/config_diag_$(scen).toml")
-println("  power_flow=$pf  base_lrf=0.80  intra_nuts_multiplier=$mult  inter_nuts_multiplier=$imult  international_multiplier=$xmult")
+println("  power_flow=$pf  base_lrf=$(cfg["network"]["line_rating_factor"])  intra_nuts_multiplier=$mult  inter_nuts_multiplier=$imult  international_multiplier=$xmult")
 println("  crossborder_split=$xbsplit (DA country totals remain exact)")
 println("  n_weeks=$nwk (non-contiguous, seed 20260822)")
 println("  market_chain=DA->redispatch (ID2/ID3/CID/BAL bypassed)")
-println("  key_file=$(w["key_file"])  hourly_ntc=on (reliability=0.70, cache-validated)  diagnostic_output=on")
+println("  key_file=$(w["key_file"])  hourly_ntc=on (reliability=$(ntc["reliability_margin"]), cache-validated)  diagnostic_output=on")
 println("  crossborder=off  extra_line_scale_file=none")

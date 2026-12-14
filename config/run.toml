@@ -41,7 +41,7 @@ phases = ["sddp", "market"]
 #   "GoRES", "REPowerEU++" — other EMPIRE 2035 runs (not in the study focus)
 # Any label other than "2024" activates the EMPIRE future system and suffixes
 # every output file with "_<label>"; the market chain writes to results/<label>/.
-scenario = "2024"
+scenario = "Trinity"
 
 # Extra files applied after the scenario, in order (paths relative to the repo
 # root or to this folder).  Typical use: machine-specific settings, e.g.
@@ -121,8 +121,9 @@ stage_hours = 168
 # every AC line, transformer, HVDC link and border in the market chain, and on
 # the cross-zone NTCs of the SDDP.  Number in (0, ∞): 0.7 = 70 % of nameplate,
 # 1.0 = full rating, > 1 only for diagnostic uprating.
-# 2024 setup: 0.8 (the 2035 scenarios set 0.7 in scenarios/2035_common.toml).
-line_rating_factor = 0.8
+# One value for every scenario, 2024 included (decision 2026-12-14); a scenario
+# file should override it only for a deliberate sensitivity run.
+line_rating_factor = 0.70
 
 # Spanish coal availability (fraction of the 2 900 MW nameplate that was still
 # available in 2024).  Number in [0, 1].  Used by the 2024 SDDP fleet and as the

@@ -50,9 +50,9 @@ xb_hurdle_eur_mwh = 0.5
 # enabled — true: hourly calculated limits | false: xb_ntc_margin × capacity
 enabled = true
 # reliability_margin — fraction applied after the calculation, number in (0, 1].
-#   1.0 = none (the N-1 factor is already in [shared].line_rating_factor);
-#   2024 setup: 0.8
-reliability_margin = 0.80
+#   1.0 = none: the N-1 factor is [shared].line_rating_factor alone (decision
+#   2026-12-14); values < 1.0 only for a sensitivity run
+reliability_margin = 1.0
 # reuse — true: read cache_file when it matches the run | false: recompute
 reuse = true
 # cache_file — file name of the cache inside the results folder
